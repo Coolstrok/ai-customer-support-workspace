@@ -69,6 +69,21 @@ The local profile uses the Compose defaults. If you copy `.env.example` to `.env
 
 Flyway creates the `vector` extension on startup. From another terminal, check `curl http://127.0.0.1:8080/actuator/health`. Stop the backend with Ctrl+C and run `docker compose stop` from the project root to stop PostgreSQL while keeping its data.
 
+### Running the backend tests
+
+```bash
+cd backend && ./mvnw verify   # unit tests + Testcontainers integration tests
+```
+
+Integration tests start their own throwaway Postgres 17 + pgvector container (the Compose database is not used), so Docker must be running. **With Colima**, Testcontainers can't find the Docker socket on its own; export these first (or put them in your shell profile):
+
+```bash
+export DOCKER_HOST="unix://$HOME/.colima/default/docker.sock"
+export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock   # socket path inside the Colima VM, used by Ryuk
+```
+
+Docker Desktop and the GitHub Actions Ubuntu runners need neither variable.
+
 ## 5. CI pipeline (planned: `.github/workflows/ci.yml`)
 
 1. **On push and PR:** a backend job (`./mvnw -B verify`, which runs unit tests and Testcontainers integration tests) and a frontend job (`npm ci`, `npm run lint`, `npm run test -- --run`, `npm run build`) run in parallel.

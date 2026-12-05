@@ -1,10 +1,10 @@
 # Database — AI Customer-Support Workspace
 
-> Status: **planned schema, not yet implemented.** Flyway migrations in `backend/src/main/resources/db/migration/` will be the source of truth once they exist. This document must be kept in sync with them.
+> Status: **V1–V4 implemented** (`users`, `customers`, `tickets`, `ticket_messages`, `audit_logs`), verified 2026-12-05 by `SchemaMigrationTests` against a fresh Postgres 17 + pgvector container. The knowledge-base and draft tables (V5, V6) are still planned. The Flyway migrations in `backend/src/main/resources/db/migration/` are the source of truth; `SchemaMigrationTests` fails if a column here and in the migrations stop matching, so update both together.
 
 - **Engine:** PostgreSQL 17 with the `vector` extension (pgvector), run through Docker Compose locally and on Neon in production.
 - **Connections on Neon:** the app uses the **pooled** connection string; Flyway uses the **direct** (non-pooled) one through `spring.flyway.url`, because the pooler runs in transaction mode and Flyway relies on session-level locks. See [DEPLOYMENT.md §3](DEPLOYMENT.md#3-environment-variables).
-- **Conventions:** `snake_case` names. `BIGINT GENERATED ALWAYS AS IDENTITY` primary keys. `TIMESTAMPTZ` timestamps stored in UTC. Enums stored as `VARCHAR` with `CHECK` constraints, which are easier to evolve than Postgres enum types. `created_at` and `updated_at` on mutable tables.
+- **Conventions:** `snake_case` names. `BIGINT GENERATED ALWAYS AS IDENTITY` primary keys. `TIMESTAMPTZ` timestamps stored in UTC. Enums stored as `VARCHAR` with `CHECK` constraints, which are easier to evolve than Postgres enum types. `created_at` and `updated_at` on mutable tables, with `DEFAULT now()` so plain SQL inserts (seed data, tests) work; JPA auditing sets them in the application. Constraints are named (`uq_*`, `ck_*`, `ix_*`) so errors can be mapped to clear messages.
 
 ## 1. Entity-relationship diagram
 
@@ -30,7 +30,7 @@ erDiagram
 | Column | Type | Constraints |
 |---|---|---|
 | id | BIGINT | PK |
-| email | VARCHAR(255) | NOT NULL, UNIQUE (stored lower-case) |
+| email | VARCHAR(255) | NOT NULL, UNIQUE, CHECK lower-case (the app normalizes before saving) |
 | password_hash | VARCHAR(100) | NOT NULL (BCrypt) |
 | full_name | VARCHAR(120) | NOT NULL |
 | role | VARCHAR(20) | NOT NULL, CHECK IN ('ADMIN','SUPPORT_AGENT') |
@@ -43,7 +43,7 @@ erDiagram
 |---|---|---|
 | id | BIGINT | PK |
 | name | VARCHAR(120) | NOT NULL |
-| email | VARCHAR(255) | NOT NULL, UNIQUE |
+| email | VARCHAR(255) | NOT NULL, UNIQUE, CHECK lower-case (so `Dana@x.com` and `dana@x.com` can't be two customers) |
 | company | VARCHAR(120) | NULL |
 | phone | VARCHAR(40) | NULL |
 | created_at, updated_at | TIMESTAMPTZ | NOT NULL |
@@ -56,7 +56,7 @@ Index: `lower(name)` and `lower(company)` for search. The `email` column is cove
 | id | BIGINT | PK |
 | customer_id | BIGINT | NOT NULL, FK → customers |
 | subject | VARCHAR(200) | NOT NULL |
-| status | VARCHAR(30) | NOT NULL, CHECK (OPEN, IN_PROGRESS, WAITING_ON_CUSTOMER, ESCALATED, RESOLVED, CLOSED) |
+| status | VARCHAR(30) | NOT NULL DEFAULT 'OPEN', CHECK (OPEN, IN_PROGRESS, WAITING_ON_CUSTOMER, ESCALATED, RESOLVED, CLOSED) |
 | priority | VARCHAR(10) | NOT NULL DEFAULT 'MEDIUM', CHECK (LOW, MEDIUM, HIGH, URGENT) |
 | category | VARCHAR(20) | NOT NULL DEFAULT 'GENERAL', CHECK (BILLING, TECHNICAL, ACCOUNT, SHIPPING, PRODUCT, GENERAL, OTHER) |
 | assigned_to_id | BIGINT | NULL, FK → users |
@@ -188,10 +188,10 @@ Indexes: `(entity_type, entity_id)`, `(actor_user_id)`, `(created_at DESC)`. The
 
 | File | Contents |
 |---|---|
-| V1__extensions.sql | `CREATE EXTENSION IF NOT EXISTS vector;` |
-| V2__users.sql | users |
-| V3__customers_tickets.sql | customers, tickets, ticket_messages (draft_id FK added in V6) |
-| V4__audit_logs.sql | audit_logs |
+| V1__enable_vector.sql ✅ | `CREATE EXTENSION IF NOT EXISTS vector;` |
+| V2__users.sql ✅ | users |
+| V3__customers_tickets.sql ✅ | customers, tickets, ticket_messages (draft_id FK added in V6) |
+| V4__audit_logs.sql ✅ | audit_logs |
 | V5__knowledge.sql | knowledge_documents, document_chunks, HNSW index |
 | V6__ai_drafts.sql | ai_drafts, draft_citations, FK ticket_messages.draft_id |
 

@@ -15,23 +15,26 @@ AI Customer Support Workspace/
 ├── backend/                # Spring Boot 4.1.3 on Java 21, Maven wrapper
 │   ├── pom.xml             # webmvc, security, data-jpa, validation, actuator, flyway + flyway-database-postgresql,
 │   │                       # postgresql driver, Spring AI BOM 2.0.1 (no AI starter yet)
-│   └── src/main/
-│       ├── java/com/aisupport/workspace/
+│   └── src/
+│       ├── main/java/com/aisupport/workspace/
 │       │   ├── WorkspaceApplication.java
 │       │   └── security/HealthSecurityConfig.java   # Temporary: health probes public, every other path denied until Phase 3
-│       └── resources/
-│           ├── application.yml          # ddl-auto=validate, open-in-view off, only `health` exposed, liveness/readiness probes
-│           │                            # (readiness includes db, liveness does not)
-│           ├── application-local.yml    # Binds to 127.0.0.1; Docker Compose DB defaults
-│           ├── application-prod.yml     # DATABASE_URL (pooled) for the app, DATABASE_MIGRATION_URL (direct) for Flyway
-│           └── db/migration/V1__enable_vector.sql
+│       ├── main/resources/
+│       │   ├── application.yml          # ddl-auto=validate, open-in-view off, only `health` exposed, liveness/readiness probes
+│       │   │                            # (readiness includes db, liveness does not)
+│       │   ├── application-local.yml    # Binds to 127.0.0.1; Docker Compose DB defaults
+│       │   ├── application-prod.yml     # DATABASE_URL (pooled) for the app, DATABASE_MIGRATION_URL (direct) for Flyway
+│       │   └── db/migration/            # V1 vector extension, V2 users, V3 customers/tickets/ticket_messages, V4 audit_logs
+│       └── test/java/com/aisupport/workspace/
+│           ├── support/                 # AbstractIntegrationTest + PostgresTestcontainersConfiguration (pgvector/pgvector:pg17)
+│           └── schema/SchemaMigrationTests.java   # Migrations apply cleanly; columns, indexes, constraints match DATABASE.md
 └── *.md                    # Project documentation
 ```
 
 Findings from the inspection:
 
 - The folder is a Git repository (branch `main`). No remote exists yet; the GitHub repository is created under D-9.
-- There are no tests yet (`backend/src/test` does not exist) and no frontend yet.
+- Tests: one Testcontainers integration test class (18 tests). There are no JPA entities and no frontend yet.
 - Local toolchain: OpenJDK 21.0.13, Maven 3.10.0 (the project uses the Maven wrapper), Node 26.13.0, npm 11.20.0, Git 2.50.1, Docker 29.10.1 with Compose 5.8.1, running on Colima 0.10.3 (D-5).
 - **Not installed:** `psql` (use `docker compose exec db psql -U workspace workspace`), GitHub CLI (`gh`), Gradle (not needed).
 
