@@ -1,0 +1,176 @@
+# API Documentation — AI Customer-Support Workspace
+
+> Status: **planned contract, not yet implemented.** Each endpoint will be marked ✅ once it is implemented and tested. An OpenAPI/Swagger UI (springdoc) may be added in Phase 11 if it is compatible with Spring Boot 4.
+
+## Conventions
+
+- **Base URL:** `{API_BASE_URL}/api/v1`
+- **Auth:** `Authorization: Bearer <JWT>` on every endpoint except `POST /auth/login` and `GET /actuator/health` (including `/actuator/health/liveness`).
+- **Content type:** `application/json`, except document upload, which uses `multipart/form-data`.
+- **Timestamps:** ISO-8601 UTC (`2026-11-23T10:15:30Z`).
+- **Pagination:** query parameters `page` (0-based), `size` (default 20, max 100) and `sort` (e.g., `createdAt,desc`). Responses use this shape:
+
+```json
+{ "content": [ ... ], "page": 0, "size": 20, "totalElements": 134, "totalPages": 7 }
+```
+
+- **Errors:** RFC 9457 Problem Details.
+
+```json
+{
+  "type": "about:blank",
+  "title": "Validation failed",
+  "status": 400,
+  "detail": "One or more fields are invalid",
+  "instance": "/api/v1/tickets",
+  "errors": [ { "field": "subject", "message": "must not be blank" } ]
+}
+```
+
+| Status | Meaning |
+|---|---|
+| 400 | Validation error or malformed request |
+| 401 | Missing, invalid or expired token; bad credentials |
+| 403 | Authenticated, but not allowed: missing role (e.g., an agent calling an admin endpoint), or an action not allowed on a ticket the user can see (e.g., an agent assigning a ticket to someone else) |
+| 404 | Resource not found. Also returned for tickets an agent can't access, and for their messages and drafts, so their existence isn't leaked |
+| 409 | Invalid state transition (e.g., approving on a `RESOLVED` ticket), duplicate (email, checksum), or optimistic-lock conflict |
+| 413 | Upload too large |
+| 415 | Unsupported file type |
+| 429 | Login rate limit exceeded |
+| 502/503 | AI provider failure (draft generation) |
+
+**Roles:** **A** = ADMIN, **S** = SUPPORT_AGENT. "S\*" means an agent can use the endpoint only on tickets they can access (assigned to them or unassigned).
+
+---
+
+## Auth
+
+| Method | Path | Roles | Description |
+|---|---|---|---|
+| POST | `/auth/login` | public | Exchange email and password for a JWT |
+| GET | `/auth/me` | A, S | Current user |
+
+`POST /auth/login`
+
+```json
+// request
+{ "email": "agent@demo.local", "password": "••••••••" }
+// 200
+{ "accessToken": "eyJ...", "tokenType": "Bearer", "expiresIn": 3600,
+  "user": { "id": 2, "email": "agent@demo.local", "fullName": "Alex Agent", "role": "SUPPORT_AGENT" } }
+```
+
+## Users (admin)
+
+| Method | Path | Roles | Description |
+|---|---|---|---|
+| GET | `/users?page&size&role&active` | A | List users |
+| POST | `/users` | A | Create user `{ email, fullName, role, password }` → 201 |
+| PATCH | `/users/{id}` | A | Update `{ fullName?, role? }` (a role change revokes the user's tokens) |
+| PATCH | `/users/{id}/status` | A | `{ active: false }`. Admins cannot deactivate themselves (409) |
+| GET | `/users/agents` | A, S | Lightweight list of active agents for assignment dropdowns |
+
+`UserResponse`: `{ id, email, fullName, role, active, createdAt }`. It never contains `passwordHash`.
+
+## Customers
+
+| Method | Path | Roles | Description |
+|---|---|---|---|
+| GET | `/customers?q&page&size&sort` | A, S | Search by name, email or company |
+| POST | `/customers` | A, S | `{ name, email, company?, phone? }` → 201 |
+| GET | `/customers/{id}` | A, S | Customer detail |
+| PUT | `/customers/{id}` | A, S | Update |
+| GET | `/customers/{id}/tickets?page&size` | A, S | That customer's tickets, filtered by the caller's access |
+
+## Tickets
+
+| Method | Path | Roles | Description |
+|---|---|---|---|
+| GET | `/tickets?status&priority&category&assignee=me\|unassigned\|{id}&q&page&size&sort` | A, S | List. Agents get only the tickets they can access |
+| POST | `/tickets` | A, S | Create `{ customerId, subject, message }` → 201. Classification starts asynchronously |
+| GET | `/tickets/{id}` | A, S\* | Detail, including classification fields |
+| PATCH | `/tickets/{id}/status` | A, S\* | `{ status, version }`. 409 on an invalid transition or a stale version |
+| PATCH | `/tickets/{id}/assignment` | A, S\* | `{ assigneeId \| null, version }`. Agents can only assign themselves |
+| PATCH | `/tickets/{id}/classification` | A, S\* | Manual override `{ category, priority, version }` |
+| POST | `/tickets/{id}/classification/retry` | A, S\* | Re-run AI classification → 202 |
+| POST | `/tickets/{id}/escalate` | A, S\* | `{ reason }` |
+| GET | `/tickets/{id}/messages` | A, S\* | Thread, oldest first |
+| POST | `/tickets/{id}/messages` | A, S\* | `{ type: CUSTOMER \| INTERNAL_NOTE, body }`. `AGENT_REPLY` messages can be created **only** through draft approval |
+
+`TicketResponse`:
+
+```json
+{
+  "id": 42, "subject": "Charged twice for October",
+  "status": "IN_PROGRESS", "priority": "HIGH", "category": "BILLING",
+  "customer": { "id": 7, "name": "Dana Lee", "email": "dana@example.com" },
+  "assignee": { "id": 2, "fullName": "Alex Agent" },
+  "classification": {
+    "status": "COMPLETED", "aiCategory": "BILLING", "aiPriority": "HIGH",
+    "confidence": 0.91, "rationale": "Customer reports duplicate charge", "promptVersion": "classify-v1"
+  },
+  "escalationReason": null, "version": 3,
+  "createdAt": "2026-11-23T10:15:30Z", "updatedAt": "2026-11-23T10:20:00Z"
+}
+```
+
+## AI drafts & approval
+
+| Method | Path | Roles | Description |
+|---|---|---|---|
+| POST | `/tickets/{id}/drafts` | A, S\* | Generate a draft (synchronous, ≤ 30 s). Supersedes the ticket's open draft (`DRAFT` or `INSUFFICIENT_CONTEXT`), if any. Returns 201 `DraftResponse`. The status can be `DRAFT`, `INSUFFICIENT_CONTEXT` or `FAILED` |
+| GET | `/tickets/{id}/drafts` | A, S\* | Draft history for the ticket |
+| GET | `/drafts/{id}` | A, S\* | Draft detail with citations |
+| PUT | `/drafts/{id}` | A, S\* | Edit `{ finalContent, version }` (DRAFT only) |
+| POST | `/drafts/{id}/approve` | A, S\* | `{ finalContent?, version }` → creates an `AGENT_REPLY` message. The ticket moves to (or stays in) `WAITING_ON_CUSTOMER`. 409 if the ticket is `RESOLVED` or `CLOSED` |
+| POST | `/drafts/{id}/reject` | A, S\* | `{ reason, version }` |
+
+`DraftResponse`:
+
+```json
+{
+  "id": 101, "ticketId": 42, "status": "DRAFT",
+  "aiOriginalContent": "Hi Dana, I'm sorry about the duplicate charge... [1]",
+  "finalContent": null, "edited": false, "humanAuthored": false,
+  "confidence": 0.82, "retrievalTopSimilarity": 0.78,
+  "insufficientContext": false,
+  "citations": [
+    { "rank": 1, "documentId": 3, "documentTitle": "Refund Policy", "chunkIndex": 4,
+      "pageNumber": 2, "excerpt": "Duplicate charges are refunded within 5 business days...", "similarity": 0.78 }
+  ],
+  "modelName": "gemini-…", "promptVersion": "answer-v1", "latencyMs": 3120,
+  "requestedBy": { "id": 2, "fullName": "Alex Agent" }, "reviewedBy": null,
+  "version": 0, "createdAt": "2026-11-23T10:25:00Z"
+}
+```
+
+## Knowledge base
+
+| Method | Path | Roles | Description |
+|---|---|---|---|
+| POST | `/knowledge/documents` | A | multipart: `file`, `title` → 202 (status `UPLOADED`). Errors: 413, 415, 409 duplicate |
+| GET | `/knowledge/documents?status&q&page&size` | A, S | List |
+| GET | `/knowledge/documents/{id}` | A, S | Detail (status, chunk count, error) |
+| GET | `/knowledge/documents/{id}/chunks?page&size` | A, S | Inspect chunks (text only, no vectors) |
+| POST | `/knowledge/documents/{id}/reprocess` | A | Re-run ingestion for a FAILED document |
+| DELETE | `/knowledge/documents/{id}` | A | 204. Deletes the chunks too. Citation snapshots remain |
+| POST | `/knowledge/search` | A, S | `{ query, k? }` → `[{ chunkId, documentId, documentTitle, chunkIndex, pageNumber, excerpt, similarity }]` |
+
+## Dashboard
+
+| Method | Path | Roles | Description |
+|---|---|---|---|
+| GET | `/dashboard/summary` | A, S | Counts by status, priority and category; escalated count; my open tickets; AI metrics (drafts generated, approval rate, edit rate, insufficient-context rate, classification override rate). Admins also get `perAgent[]` |
+
+## Audit logs
+
+| Method | Path | Roles | Description |
+|---|---|---|---|
+| GET | `/audit-logs?actorId&action&entityType&entityId&from&to&page&size` | A | Read-only list |
+
+## Health
+
+| Method | Path | Roles | Description |
+|---|---|---|---|
+| GET | `/actuator/health` | public | `{ "status": "UP" }`. Includes the db check (so it wakes Neon). Details are shown only to authenticated admins in prod. Used for the deployment checklist |
+| GET | `/actuator/health/liveness` | public | `{ "status": "UP" }`. No db check. Used by Render's health check and the frontend's cold-start detection |

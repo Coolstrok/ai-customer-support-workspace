@@ -1,0 +1,318 @@
+# Architecture — AI Customer-Support Workspace
+
+> Status: **backend foundation in progress.** The Maven scaffold, local PostgreSQL service, and Flyway vector extension migration are implemented. See TASKS.md for verification and remaining decisions.
+> Last updated: 2026-12-05 (design-review fixes: state machine, async locking, Flyway URL, health probes, proxy IPs, 404 policy, open drafts)
+
+---
+
+## 1. Actual repository structure (verified 2026-11-23)
+
+```
+AI Customer Support Workspace/
+├── CLAUDE.md               # Permanent development instructions (owner-provided)
+├── SRS.md                  # Requirements (planning)
+├── ARCHITECTURE.md         # This file
+├── TASKS.md                # Implementation checklist
+├── DATABASE.md             # Planned schema
+├── API_DOCUMENTATION.md    # Planned API contract
+├── DEPLOYMENT.md           # Planned deployment + verified free-tier limits
+└── README.md               # Project overview
+```
+
+Findings from the inspection:
+
+- There is no application code, build files, configuration, `.env` files or database setup.
+- The folder is **not a Git repository** (`git status` → "not a git repository").
+- Local toolchain: OpenJDK 21.0.13, Maven 3.10.0, Node 26.13.0, npm 11.20.0, Git 2.50.1.
+- **Not installed:** Docker, `psql`, GitHub CLI (`gh`), Gradle.
+
+There is no existing functionality to preserve.
+
+## 2. Planned repository structure
+
+```
+/
+├── backend/                         # Spring Boot application (Maven, with wrapper)
+│   ├── pom.xml
+│   ├── Dockerfile                   # Multi-stage build for Render
+│   └── src/
+│       ├── main/java/com/aisupport/workspace/
+│       │   ├── WorkspaceApplication.java
+│       │   ├── config/              # Cross-cutting config: CORS, async executors, AI clients, properties
+│       │   ├── common/              # Exceptions, ProblemDetail handler, PageResponse, base entity
+│       │   ├── security/            # JWT service, auth filter, SecurityConfig, login rate limiter
+│       │   ├── auth/                # Login and /me endpoints
+│       │   ├── user/                # User entity, admin user management
+│       │   ├── customer/            # Customer CRUD
+│       │   ├── ticket/              # Tickets, messages, state machine, assignment, access policy
+│       │   ├── knowledge/           # Documents, upload validation, ingestion pipeline, chunk store, search
+│       │   ├── ai/                  # Provider-facing code: classification, retrieval, generation, prompts, guardrails
+│       │   ├── draft/               # AI draft lifecycle + human approval workflow
+│       │   ├── dashboard/           # Read-only aggregate queries
+│       │   └── audit/               # Audit log writer + admin query API
+│       ├── main/resources/
+│       │   ├── application.yml      # Defaults; secrets only through ${ENV_VARS}
+│       │   ├── application-local.yml
+│       │   ├── application-prod.yml
+│       │   ├── db/migration/        # Flyway V1__..., V2__...
+│       │   └── prompts/             # Versioned prompt templates (*.st)
+│       └── test/
+│           ├── java/...             # Unit, @WebMvcTest, Testcontainers integration tests
+│           └── resources/eval/      # Golden datasets for AI evaluation
+├── frontend/                        # React + TypeScript + Vite + Tailwind
+│   ├── package.json
+│   └── src/
+│       ├── main.tsx, App.tsx, router.tsx
+│       ├── api/                     # Axios instance, interceptors, one module per resource
+│       ├── auth/                    # AuthContext, ProtectedRoute, RoleGuard
+│       ├── components/              # Reusable UI: Button, Table, Badge, Modal, Pagination, states
+│       ├── features/                # tickets/, customers/, knowledge/, drafts/, users/, audit/, dashboard/
+│       ├── hooks/                   # useAsync, usePagination, useBackendWake
+│       ├── types/                   # DTO types mirroring API_DOCUMENTATION.md
+│       └── test/                    # Vitest setup, MSW handlers
+├── docker-compose.yml               # Local Postgres 17 + pgvector
+├── .env.example
+├── .gitignore
+├── .github/workflows/ci.yml
+└── *.md                             # Project documentation
+```
+
+**Why organize the backend by feature?** Each feature folder (`ticket/`, `knowledge/`, …) keeps its own controller, service, repository, entity, DTO and mapper. That keeps related code together and keeps module boundaries visible: a clean modular monolith that could be split later without being split now. Layering (controller → service → repository) applies inside each module, and controllers hold no business logic.
+
+## 3. System overview
+
+```mermaid
+flowchart LR
+    U[Agent / Admin browser] -->|HTTPS| FE[React SPA<br/>Vercel]
+    FE -->|REST JSON + Bearer JWT| BE[Spring Boot API<br/>Render free, Docker]
+    BE -->|JDBC + Flyway| DB[(Neon Postgres<br/>+ pgvector)]
+    BE -->|Spring AI ChatClient / EmbeddingModel| LLM[LLM + Embedding provider<br/>Gemini API - free tier]
+```
+
+- **Frontend:** a static SPA. Its only backend is the REST API, and the API base URL comes from `VITE_API_BASE_URL`.
+- **Backend:** a single deployable JAR in a Docker image. It is stateless (JWT), so the free tier's ephemeral filesystem is not a problem.
+- **Database:** a single Postgres database that holds relational data and vectors (pgvector). There is no separate vector database.
+- **AI provider:** reached only through Spring AI interfaces (`ChatModel`/`ChatClient`, `EmbeddingModel`). Switching providers changes the Maven starter and configuration, not business code.
+- **File storage:** original uploaded files are **not stored** in the MVP. The text is extracted and stored as chunks, and the original bytes are discarded after ingestion (decision D-2).
+
+## 4. Frontend architecture
+
+- **Routing (React Router):** `/login`, `/` (dashboard), `/tickets`, `/tickets/new`, `/tickets/:id`, `/customers`, `/customers/:id`, `/knowledge`, `/admin/users`, `/admin/audit`.
+- **Auth:** `AuthContext` keeps the JWT in memory, mirrored to `sessionStorage` so it survives a page reload. `ProtectedRoute` redirects unauthenticated users. `RoleGuard` hides admin routes. **Hiding admin routes in the UI is a convenience. The backend enforces the real rules.**
+- **API layer:** a single Axios instance in `src/api/client.ts`. It attaches the token, maps a `401` to logout, maps `ProblemDetail` responses to typed errors, and allows a longer timeout for cold starts. Each resource module (`tickets.ts`, `drafts.ts`, …) exposes typed functions. Components never call Axios directly.
+- **State:** server data is fetched through small custom hooks (`useAsync`, `usePaginatedQuery`), with no global state library. Auth is the only global context.
+- **UI kit:** a small set of reusable Tailwind components (Button, Input, Select, Table, Badge, Card, Modal, Pagination, Spinner, EmptyState, ErrorState, Toast).
+- **Cold-start handling:** `useBackendWake` calls `/actuator/health/liveness` on app load. That probe doesn't touch the database, so it doesn't wake Neon. If it takes longer than about 3 s, it shows a "Waking up the server (free hosting, up to ~60 s)…" screen that retries with backoff.
+- **Key screen:** the ticket detail page has three panes: the conversation thread, ticket metadata with AI classification and override controls, and the AI draft panel (generate → review with citations → edit → approve or reject).
+
+## 5. Backend architecture
+
+### 5.1 Request pipeline
+
+`JwtAuthenticationFilter` → Spring Security authorization (roles via `@PreAuthorize`) → controller (DTO validation) → service (business rules, resource-level access checks, transactions) → repository (Spring Data JPA; `JdbcTemplate` for vector queries).
+
+### 5.2 Cross-cutting
+
+- **Errors:** a `@RestControllerAdvice` maps domain exceptions to RFC 9457 `ProblemDetail`: `NotFound` → 404, `AccessDenied` → 403 (role checks and actions not allowed on a ticket the user can see), a failed `TicketAccessPolicy` check → **404** (so an agent can't learn that another agent's ticket exists), `InvalidStateTransition` → 409, validation errors → 400 with field errors, `OptimisticLock` → 409.
+- **Audit:** `AuditService.record(action, entityType, entityId, details)` is called from services. For AI actions it runs in the same transaction as the business change. For login failures it runs in its own transaction.
+- **Async:** a bounded `ThreadPoolTaskExecutor` (2–4 threads, which suits the 512 MB instance) is used for classification and ingestion. Work starts from `@TransactionalEventListener(phase = AFTER_COMMIT)`, so async code never sees uncommitted rows.
+- **Configuration:** typed `@ConfigurationProperties` classes (`app.jwt.*`, `app.ai.*`, `app.rag.*`, `app.upload.*`, `app.cors.*`).
+
+### 5.3 Version baseline (verified 2026-11-23)
+
+| Component | Version | Note |
+|---|---|---|
+| Java | 21 (LTS) | Installed locally |
+| Spring Boot | 4.1.x (latest patch at scaffold time) | Spring AI 2.0 targets Boot 4.0/4.1 |
+| Spring AI | 2.0.x (2.0.1 is the latest GA found) | 2.1 is still a milestone, so it is avoided |
+| PostgreSQL | 17 + pgvector | Same major version locally and on Neon |
+| Node | 26 locally; CI pinned to an LTS | |
+
+## 6. Authentication & authorization design
+
+- **Login:** `POST /api/v1/auth/login` → `AuthenticationManager` (DAO provider, BCrypt) → returns `{ accessToken, expiresIn, user }`.
+- **Token:** HS256 JWT signed with a secret of at least 256 bits from `JWT_SECRET`. Claims: `sub` (user ID), `email`, `role`, `iat`, `exp`, and `tv` (token version). Lifetime is 60 min. There is no refresh token in the MVP.
+- **Revocation:** `users.token_version` is incremented on deactivation or role change. The filter rejects tokens whose `tv` does not match, which handles FR-AUTH-5 without a token blocklist. The filter does one cheap primary-key lookup per request.
+- **Transport:** an `Authorization: Bearer` header rather than cookies. This avoids cross-site cookie and CSRF complexity between the Vercel and Render domains. CSRF is disabled because the API is stateless and uses no cookies.
+- **Role rules:** method-level `@PreAuthorize("hasRole('ADMIN')")` on user, audit and knowledge-write endpoints.
+- **Resource rules:** `TicketAccessPolicy.check(user, ticket)` runs in every ticket, message and draft service method: an admin can access everything, and an agent can access a ticket that is assigned to them or unassigned. Drafts and messages inherit access from their ticket.
+- **Rate limiting:** an in-memory counter limits each IP and email to 5 failed logins per 5 minutes. That is sufficient for a single instance.
+- **Client IP behind the proxy:** on Render every request arrives through Render's proxy, so the socket address is the proxy's. The `prod` profile sets `server.forward-headers-strategy=native` (Tomcat `RemoteIpValve`), which takes the client IP from `X-Forwarded-For` while skipping trusted proxy hops. That IP is used by the rate limiter and stored in `audit_logs.ip_address`. `X-Forwarded-For` can be spoofed by a client, so the per-email limit is the real backstop; the per-IP limit is best-effort. Task 10.3 checks on Render that the logged IP is the caller's.
+
+## 7. Workflows
+
+### 7.1 Ticket state machine
+
+```mermaid
+stateDiagram-v2
+    [*] --> OPEN
+    OPEN --> IN_PROGRESS
+    OPEN --> ESCALATED
+    OPEN --> WAITING_ON_CUSTOMER : reply approved
+    ESCALATED --> WAITING_ON_CUSTOMER : reply approved
+    IN_PROGRESS --> WAITING_ON_CUSTOMER : reply approved
+    WAITING_ON_CUSTOMER --> WAITING_ON_CUSTOMER : follow-up reply approved
+    IN_PROGRESS --> ESCALATED
+    IN_PROGRESS --> RESOLVED
+    WAITING_ON_CUSTOMER --> IN_PROGRESS : customer replies
+    WAITING_ON_CUSTOMER --> RESOLVED
+    ESCALATED --> IN_PROGRESS : admin handles / reassigns
+    ESCALATED --> RESOLVED
+    RESOLVED --> CLOSED
+    RESOLVED --> IN_PROGRESS : reopened
+    CLOSED --> [*]
+```
+
+The transition rules are written in one place (`TicketStatus.canTransitionTo`) and unit-tested. Approving a reply on an `OPEN`, `IN_PROGRESS`, `ESCALATED` or `WAITING_ON_CUSTOMER` ticket moves it to (or keeps it in) `WAITING_ON_CUSTOMER`; the self-transition lets an agent send a follow-up before the customer answers. Approving a reply on a `RESOLVED` or `CLOSED` ticket is rejected with 409; the ticket must be reopened first.
+
+### 7.2 Ticket intake, classification and routing
+
+```mermaid
+sequenceDiagram
+    participant A as Agent
+    participant API as TicketService
+    participant EV as AFTER_COMMIT listener (async)
+    participant CLS as ClassificationService
+    participant LLM as ChatModel
+    A->>API: POST /tickets
+    API->>API: save ticket (OPEN, GENERAL/MEDIUM, classification=PENDING) + audit
+    API-->>A: 201 Created
+    API--)EV: TicketCreatedEvent
+    EV->>CLS: classify(ticketId)
+    CLS->>LLM: prompt classify-v1 + structured output (BeanOutputConverter)
+    LLM-->>CLS: {category, priority, confidence, rationale}
+    CLS->>CLS: validate enums; on error → FAILED, keep defaults
+    CLS->>API: apply classification + AssignmentService.autoAssign + escalation rules + audit
+```
+
+The UI polls the ticket while `classificationStatus = PENDING`.
+
+**Concurrent edits during classification.** An agent may change the ticket (status, assignment, override) while classification is running, and both writes bump the ticket's `version`. The classification step therefore re-reads the ticket in a fresh transaction and retries up to 3 times on `OptimisticLockException`. When applying the result it never undoes the agent's work: if `classification_status` is already `OVERRIDDEN`, only the `ai_*` fields are stored (for evaluation) and `category`/`priority` stay as the agent set them; auto-assignment runs only if the ticket is still unassigned. If all retries fail, classification is marked `FAILED` and can be re-run.
+
+### 7.3 RAG ingestion pipeline
+
+```mermaid
+flowchart LR
+    UP[Upload multipart<br/>ADMIN] --> V[Validate: size ≤10MB,<br/>ext + magic bytes,<br/>SHA-256 dedupe]
+    V --> S[(documents row<br/>status=UPLOADED)]
+    S -->|AFTER_COMMIT async| X[Extract text<br/>PDF: Spring AI PDF reader<br/>TXT/MD: UTF-8]
+    X --> N[Normalize whitespace,<br/>strip control chars]
+    N --> C[Chunk: TokenTextSplitter<br/>~500 tokens, ~50 overlap]
+    C --> E[Embed in batches<br/>EmbeddingModel, 768 dims,<br/>retry + backoff]
+    E --> W[(document_chunks<br/>+ vector, HNSW cosine)]
+    W --> R[status=READY<br/>chunk_count set]
+    X -.error.-> F[status=FAILED<br/>error_message]
+    E -.error.-> F
+```
+
+- The uploaded bytes are held in memory or a temporary file only until extraction finishes. They are not persisted (decision D-2).
+- Chunks keep `chunk_index` and, for PDFs, the `page_number`, so citations are precise.
+- **Why our own `document_chunks` table rather than Spring AI's `PgVectorStore`?** A real foreign key to `knowledge_documents` gives cascading deletes and integrity, citations join cleanly, and the SQL is explicit and easy to test. Spring AI is still used for the parts that matter: `EmbeddingModel`, document readers, `TokenTextSplitter`, `ChatClient` and structured output. The repository hides the choice behind a `ChunkStore` interface, so moving to `PgVectorStore` later stays possible (decision D-6).
+
+### 7.4 Retrieval and draft generation
+
+```mermaid
+sequenceDiagram
+    participant A as Agent
+    participant DS as DraftService
+    participant RS as RetrievalService
+    participant G as GenerationService
+    participant LLM as ChatModel
+    A->>DS: POST /tickets/{id}/drafts
+    DS->>DS: access check; supersede open drafts
+    DS->>RS: retrieve(subject + latest customer message)
+    RS->>RS: embed query → top-k (k=5) cosine search
+    RS-->>DS: chunks with similarity ≥ threshold
+    alt no chunk ≥ threshold
+        DS->>DS: draft INSUFFICIENT_CONTEXT, no LLM call; escalate ticket; audit
+    else context available
+        DS->>G: generate(ticket, chunks)
+        G->>LLM: system prompt (answer-v1) + numbered context [C1..Ck] + ticket
+        LLM-->>G: {answer, citedChunkIds, confidence, insufficientContext}
+        G->>G: guardrails (below)
+        G-->>DS: validated draft
+        DS->>DS: save draft DRAFT + citations snapshot + model/prompt/latency; audit
+    end
+    DS-->>A: draft (or FAILED with retry option)
+```
+
+Draft generation runs **synchronously**, with a 30 s timeout and a spinner in the UI. That is simpler than async and polling, and it is acceptable for a single agent action.
+
+**Guardrails and hallucination mitigation:**
+
+1. **Retrieval gate:** if nothing reaches the similarity threshold, the LLM is not asked to answer.
+2. **Grounding prompt:** the model is told to answer only from the numbered context and to set `insufficientContext=true` otherwise. Context is wrapped in delimiters and labelled as untrusted reference material, which mitigates prompt injection from uploaded documents. The model must never promise refunds or policy exceptions that the context does not contain.
+3. **Citation validation:** cited IDs must be a subset of the retrieved IDs. Unknown IDs are dropped. An answer left with zero valid citations is downgraded to `INSUFFICIENT_CONTEXT`.
+4. **Low confidence:** a confidence below `app.rag.min-answer-confidence` puts a warning badge on the draft. It does not block, because a human reviews every draft anyway.
+5. **Structured output validation:** a parse failure triggers one retry with a correction prompt and then becomes `FAILED`.
+6. **No autonomy:** the AI layer has no access to ticket mutation services except through `DraftService.saveDraft`. Approval exists only on a user-authenticated endpoint.
+
+### 7.5 Human approval workflow
+
+```mermaid
+stateDiagram-v2
+    [*] --> DRAFT : generated
+    [*] --> INSUFFICIENT_CONTEXT : retrieval/grounding gate
+    [*] --> FAILED : provider error
+    DRAFT --> DRAFT : agent edits
+    DRAFT --> APPROVED : agent approves (creates AGENT_REPLY message, ticket → WAITING_ON_CUSTOMER)
+    DRAFT --> REJECTED : agent rejects (reason required)
+    DRAFT --> SUPERSEDED : newer draft generated
+    INSUFFICIENT_CONTEXT --> SUPERSEDED : newer draft generated
+    INSUFFICIENT_CONTEXT --> APPROVED : only with human-written text (flag human_authored)
+    APPROVED --> [*]
+```
+
+An **open draft** is one in `DRAFT` or `INSUFFICIENT_CONTEXT`, because both can still lead to an approved reply. A ticket has at most one open draft (enforced by a partial unique index), and generating a new draft supersedes it. All transitions happen in `DraftService` inside one transaction together with the audit record. `ai_original_content` is never modified after creation. `final_content` holds what was sent.
+
+## 8. Database architecture
+
+The full schema is in [DATABASE.md](DATABASE.md). In summary:
+
+- **Tables:** `users`, `customers`, `tickets`, `ticket_messages`, `knowledge_documents`, `document_chunks` (with a `vector(768)` column), `ai_drafts`, `draft_citations` and `audit_logs`.
+- **Migrations:** Flyway only (`V1__init_extensions.sql` creates `vector`; later versions add tables). Hibernate runs with `ddl-auto=validate`.
+- **Embedding dimension 768:** Gemini `gemini-embedding-001` supports a reduced output dimensionality, and pgvector HNSW indexes support at most 2,000 dimensions. 768 dimensions also keep storage small on Neon's 1 GB plan, at roughly 3 KB per chunk for the vector. The dimension is fixed in the migration. Changing the embedding model means re-embedding (decision D-1).
+
+## 9. AI integration design
+
+- **Provider abstraction:** business code depends on `ChatClient` and `EmbeddingModel` only. The provider is selected by the Maven starter and `application-*.yml`.
+- **Primary:** Google Gemini through Spring AI's Google GenAI integration, with a chat model and `gemini-embedding-001`. **Alternatives:** OpenAI (paid, needs a key) and Ollama (local, free, offline development).
+- **Prompts:** versioned files in `resources/prompts/` (`classify-v1.st`, `answer-v1.st`). The version string is stored on each draft and classification.
+- **Structured outputs:** Spring AI `BeanOutputConverter` / `.entity(Record.class)` into Java records, followed by explicit validation.
+- **Resilience:** per-call timeouts and Spring Retry with exponential backoff on 429 and 5xx responses. An embedding batch size is chosen to stay under the free-tier rate limits.
+- **Evaluation:** golden datasets in `src/test/resources/eval/` (about 20 labelled tickets for classification, about 15 questions with expected source documents for retrieval, and about 5 questions with no answer in the KB). The tests are tagged `eval`, run manually or in CI only when a key is present, and report accuracy, recall@k and the correct-refusal rate (see TASKS Phase 9).
+- **Tool calling:** deferred stretch goal. Candidate: a read-only `getCustomerTicketHistory(customerId)` tool, which would be justified only if evaluation shows it improves drafts.
+
+## 10. Environment configuration
+
+All variables are listed in [DEPLOYMENT.md §3](DEPLOYMENT.md#3-environment-variables). Profiles:
+
+- `local` uses Docker Compose Postgres and verbose logs.
+- `test` uses Testcontainers and a mocked AI.
+- `prod` uses Neon, JSON logs, restricted actuator exposure and strict CORS.
+
+## 11. Deployment architecture (free tier)
+
+| Layer | Service | Key limits (verified 2026-11-23; re-verify at Phase 10) |
+|---|---|---|
+| Frontend | Vercel Hobby | Static hosting. Hobby is for non-commercial use (*to re-verify*) |
+| Backend | Render free web service (Docker) | 512 MB RAM. Sleeps after 15 min idle, up to about 1 min cold start. 750 instance-hours per month. Ephemeral filesystem |
+| Database | Neon Free | 1 GB storage per project. 100 CU-hours per project per month. Scales to zero after 5 min idle. pgvector included |
+| AI | Gemini API free tier | Rate limits per project, viewed in AI Studio. Free-tier prompts may be used by Google, so use synthetic data only |
+| CI | GitHub Actions | Free for public repositories |
+
+Details, rejected alternatives (Koyeb, Supabase Storage) and the cold-start strategy are in [DEPLOYMENT.md](DEPLOYMENT.md).
+
+## 12. Decisions requiring owner approval
+
+| ID | Decision | Recommendation | Impact if changed later |
+|---|---|---|---|
+| D-1 | AI provider | **Gemini free tier** for chat and embeddings (768 dims), with Ollama as an optional local fallback | Changing the embedding model means re-embedding all chunks |
+| D-2 | Original file storage | **Don't store originals in the MVP.** Keep extracted text and chunks only. Add Supabase Storage later if needed | Low. A storage adapter can be added later |
+| D-3 | Ticket visibility for agents | **Agents see tickets assigned to them and unassigned tickets.** Admins see all | Medium. It affects queries and tests |
+| D-4 | "Sending" a reply | **Simulated:** approval records an `AGENT_REPLY` in the thread. No real email | Low. An email adapter can be added post-MVP |
+| D-5 | Local database | **Install Docker Desktop** (free for personal use), or OrbStack/Colima, for Postgres + pgvector and Testcontainers | High. Without Docker, integration tests can't run locally |
+| D-6 | Vector storage | **Own `document_chunks` table + `JdbcTemplate`** rather than Spring AI `PgVectorStore` | Low. It sits behind the `ChunkStore` interface |
+| D-7 | Spring versions | **Spring Boot 4.1.x + Spring AI 2.0.x** (latest GA) | Medium. A downgrade means the 1.x API changes |
+| D-8 | Token storage | **Bearer JWT in memory + sessionStorage, 60 min, no refresh token** | Low |
+| D-9 | Hosting accounts | Owner creates GitHub, Vercel, Render, Neon and Google AI Studio accounts. The GitHub repository is public | Needed before Phase 10 (and before Phase 6 for the AI key) |

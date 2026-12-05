@@ -1,0 +1,8 @@
+server:
+  address: 127.0.0.1
+
+spring:
+  datasource:
+    url: ${DATABASE_URL:jdbc:postgresql://127.0.0.1:${DATABASE_PORT:5432}/workspace}
+    username: ${DATABASE_USERNAME:workspace}
+    password: ${DATABASE_PASSWORD:workspace}
