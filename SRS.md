@@ -211,6 +211,6 @@ Each requirement has an ID. The traceability matrix in [TASKS.md](TASKS.md#trace
 | Charts beyond summary metrics | Low value for the time it would take. |
 | Hybrid search (BM25 + vector), re-ranking | Possible optimization once evaluation numbers exist. |
 
-## 9. Open decisions
+## 9. Architecture decisions
 
-These decisions need owner approval. They are listed in [ARCHITECTURE.md §12](ARCHITECTURE.md#12-decisions-requiring-owner-approval).
+Decisions D-1 to D-9 were approved by the owner on 2026-12-05. They are listed in [ARCHITECTURE.md §12](ARCHITECTURE.md#12-architecture-decisions).

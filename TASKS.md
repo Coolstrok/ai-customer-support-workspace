@@ -7,6 +7,15 @@
 
 ---
 
+## Current progress
+
+- ✅ **Phase 0 complete.** Repository and toolchain inspection and initial research are recorded.
+- **Phase 1 partially complete.** Planning documents are drafted. Decisions D-1 to D-9 were approved on 2026-12-05 (1.4). Docker and Compose are verified through Colima. Still pending: owner sign-off on the drafted documents (1.1–1.3), the Gemini API key (1.5), and the hosting accounts (D-9, needed for 10.1).
+- **Phase 2 in progress.** Tasks 2.1–2.3 are verified. The backend starts against local PostgreSQL 17, Flyway V1 enables pgvector, and health probes behave as expected. Tasks 2.4, 2.5, and 2.10 are partially complete.
+- **Next implementation step.** Build the Testcontainers base class (2.9, pulled forward) together with Flyway migrations V2–V4 (2.5), so every migration is checked by an automated test against a fresh database. Then add the JPA entities and repositories (2.6) and finish 2.9 with the repository smoke test.
+
+---
+
 ## Schedule (15 working days ≈ 3 weeks; days 16–18 are buffer)
 
 | Day | Work | Milestone |
@@ -37,21 +46,21 @@
 - [~] **1.1** Draft SRS.md — *0.1* · **Deliverable:** SRS with requirement IDs · **Verify:** owner approval
 - [~] **1.2** Draft ARCHITECTURE.md, DATABASE.md and API_DOCUMENTATION.md — *1.1* · **Verify:** owner approval
 - [~] **1.3** Draft DEPLOYMENT.md, README.md and TASKS.md — *1.1* · **Verify:** owner approval
-- [ ] **1.4** Owner resolves decisions D-1 … D-9 (ARCHITECTURE.md §12), and the docs are updated to match — *1.1–1.3* · **Verify:** decisions recorded as "Approved" in ARCHITECTURE.md
-- [~] **1.5** Owner sets up prerequisites: Docker installed (D-5), Gemini API key created (D-1) — *1.4* · **Verify:** `docker run hello-world` works; the key is stored in a local `.env`, never committed Docker and Compose verified using Colima. Gemini key pending.
+- [x] **1.4** Owner resolves decisions D-1 … D-9 (ARCHITECTURE.md §12), and the docs are updated to match — *1.1–1.3* · **Verify:** decisions recorded as "Approved" in ARCHITECTURE.md. · **Result:** all nine approved by the owner on 2026-12-05 and recorded in ARCHITECTURE.md §12 and SRS §9. D-5 is implemented with Colima and D-7 with Boot 4.1.3 / Spring AI 2.0.1; the D-1 key and D-9 accounts are still to be created
+- [~] **1.5** Owner sets up prerequisites: Docker installed (D-5), Gemini API key created (D-1) — *1.4* · **Verify:** `docker run hello-world` works; the key is stored in a local `.env`, never committed. · **Progress:** Docker and Compose verified using Colima. Gemini key pending.
 
 ## Phase 2 — Database & backend foundation
 
 - [x] **2.1** `git init`, `.gitignore` (Java, Node, `.env`, IDE files), `.env.example`, `.editorconfig` — *1.4* · **Verify:** `git status` clean after the first commit; `.env` is ignored
-- [x] **2.2** `docker-compose.yml` with the `pgvector/pgvector` Postgres 17 image, a named volume and a healthcheck — *1.5* · **Verify:** `docker compose up -d`; `CREATE EXTENSION vector` succeeds Verified with Compose healthcheck and a pgvector distance query.
-- [x] **2.3** Scaffold the Spring Boot 4.1.x Maven project in `backend/` with the Maven wrapper. Dependencies: web, security, data-jpa, validation, actuator, flyway, postgresql, Spring AI BOM 2.0.x (no AI starter yet) — *2.1* · **Verify:** `./mvnw -B verify` passes Verified with Spring Boot 4.1.3 and Spring AI BOM 2.0.1.
-- [~] **2.4** Feature package skeleton (ARCHITECTURE.md §2), `application.yml`/`-local`/`-prod`, typed `@ConfigurationProperties` — *2.3* · **Verify:** the app starts with the `local` profile Verified local startup. Remaining feature packages and typed properties are pending.
-- [~] **2.5** Flyway V1 (vector extension), V2 (users), V3 (customers, tickets, ticket_messages), V4 (audit_logs). `ddl-auto=validate` — *2.2, 2.4* · **Verify:** migrations apply on a fresh DB; the schema matches DATABASE.md Verified V1 against PostgreSQL 17. V2–V4 are pending.
+- [x] **2.2** `docker-compose.yml` with the `pgvector/pgvector` Postgres 17 image, a named volume and a healthcheck — *1.5* · **Verify:** `docker compose up -d`; `CREATE EXTENSION vector` succeeds. · **Result:** Verified with Compose healthcheck and a pgvector distance query.
+- [x] **2.3** Scaffold the Spring Boot 4.1.x Maven project in `backend/` with the Maven wrapper. Dependencies: web, security, data-jpa, validation, actuator, flyway, postgresql, Spring AI BOM 2.0.x (no AI starter yet) — *2.1* · **Verify:** `./mvnw -B verify` passes. · **Result:** Verified with Spring Boot 4.1.3 and Spring AI BOM 2.0.1.
+- [~] **2.4** Feature package skeleton (ARCHITECTURE.md §2), `application.yml`/`-local`/`-prod`, typed `@ConfigurationProperties` — *2.3* · **Verify:** the app starts with the `local` profile. · **Progress:** Verified local startup. Remaining feature packages and typed properties are pending.
+- [~] **2.5** Flyway V1 (vector extension), V2 (users), V3 (customers, tickets, ticket_messages), V4 (audit_logs). `ddl-auto=validate` — *2.2, 2.4* · **Verify:** migrations apply on a fresh DB; the schema matches DATABASE.md. · **Progress:** Verified V1 against PostgreSQL 17. V2–V4 are pending.
 - [ ] **2.6** `BaseEntity` (id, createdAt, updatedAt via JPA auditing), JPA entities and repositories for users, customers, tickets, messages and audit — *2.5* · **Verify:** the app starts with schema validation passing
 - [ ] **2.7** Global exception handling: `ProblemDetail` advice, domain exceptions (NotFound, Conflict, InvalidStateTransition, Forbidden), validation error mapping — *2.4* · **Verify:** `@WebMvcTest` tests for each error type
 - [ ] **2.8** `PageResponse<T>` DTO and pagination/sort sanitizing (max size 100, sort-field allowlist) — *2.4* · **Verify:** unit test
 - [ ] **2.9** Testcontainers base class (`pgvector/pgvector` image) and a repository smoke test — *2.6* · **Verify:** `./mvnw verify` runs the integration test green
-- [~] **2.10** Actuator: expose only `health`, with DB details for admins only; enable the liveness/readiness probe groups (liveness excludes the DB) — *2.4* · **Verify:** `GET /actuator/health` → `UP`; `GET /actuator/health/liveness` → `UP` with the DB stopped Verified liveness stays UP and readiness returns 503 when PostgreSQL stops. Admin-only details are pending authentication.
+- [~] **2.10** Actuator: expose only `health`, with DB details for admins only; enable the liveness/readiness probe groups (liveness excludes the DB) — *2.4* · **Verify:** `GET /actuator/health` → `UP`; `GET /actuator/health/liveness` → `UP` with the DB stopped. · **Progress:** Verified liveness stays UP and readiness returns 503 when PostgreSQL stops. Admin-only details are pending authentication.
 - [ ] **2.11** Backend `Dockerfile` (multi-stage, JRE 21, non-root user, JVM memory flags) — *2.3* · **Verify:** a local image builds and runs if Docker is available. Otherwise mark it pending verification in CI or on Render
 
 ## Phase 3 — Authentication & authorization

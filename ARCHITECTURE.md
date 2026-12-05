@@ -1,32 +1,41 @@
 # Architecture — AI Customer-Support Workspace
 
-> Status: **backend foundation in progress.** The Maven scaffold, local PostgreSQL service, and Flyway vector extension migration are implemented. See TASKS.md for verification and remaining decisions.
+> Status: **backend foundation in progress.** The Maven scaffold, local PostgreSQL service, and Flyway vector extension migration are implemented. Decisions D-1 to D-9 were approved on 2026-12-05 (§12). See TASKS.md for verified progress.
 > Last updated: 2026-12-05 (design-review fixes: state machine, async locking, Flyway URL, health probes, proxy IPs, 404 policy, open drafts)
 
 ---
 
-## 1. Actual repository structure (verified 2026-11-23)
+## 1. Actual repository structure (verified 2026-12-05)
 
 ```
 AI Customer Support Workspace/
-├── CLAUDE.md               # Permanent development instructions (owner-provided)
-├── SRS.md                  # Requirements (planning)
-├── ARCHITECTURE.md         # This file
-├── TASKS.md                # Implementation checklist
-├── DATABASE.md             # Planned schema
-├── API_DOCUMENTATION.md    # Planned API contract
-├── DEPLOYMENT.md           # Planned deployment + verified free-tier limits
-└── README.md               # Project overview
+├── .editorconfig, .gitattributes, .gitignore   # .env and .env.* are ignored; .env.example is committed
+├── .env.example            # Local DB defaults and an empty AI key placeholder (no real secrets)
+├── docker-compose.yml      # Postgres 17 + pgvector (pgvector/pgvector:pg17), bound to localhost, healthcheck, named volume
+├── backend/                # Spring Boot 4.1.3 on Java 21, Maven wrapper
+│   ├── pom.xml             # webmvc, security, data-jpa, validation, actuator, flyway + flyway-database-postgresql,
+│   │                       # postgresql driver, Spring AI BOM 2.0.1 (no AI starter yet)
+│   └── src/main/
+│       ├── java/com/aisupport/workspace/
+│       │   ├── WorkspaceApplication.java
+│       │   └── security/HealthSecurityConfig.java   # Temporary: health probes public, every other path denied until Phase 3
+│       └── resources/
+│           ├── application.yml          # ddl-auto=validate, open-in-view off, only `health` exposed, liveness/readiness probes
+│           │                            # (readiness includes db, liveness does not)
+│           ├── application-local.yml    # Binds to 127.0.0.1; Docker Compose DB defaults
+│           ├── application-prod.yml     # DATABASE_URL (pooled) for the app, DATABASE_MIGRATION_URL (direct) for Flyway
+│           └── db/migration/V1__enable_vector.sql
+└── *.md                    # Project documentation
 ```
 
 Findings from the inspection:
 
-- There is no application code, build files, configuration, `.env` files or database setup.
-- The folder is **not a Git repository** (`git status` → "not a git repository").
-- Local toolchain: OpenJDK 21.0.13, Maven 3.10.0, Node 26.13.0, npm 11.20.0, Git 2.50.1.
-- **Not installed:** Docker, `psql`, GitHub CLI (`gh`), Gradle.
+- The folder is a Git repository (branch `main`). No remote exists yet; the GitHub repository is created under D-9.
+- There are no tests yet (`backend/src/test` does not exist) and no frontend yet.
+- Local toolchain: OpenJDK 21.0.13, Maven 3.10.0 (the project uses the Maven wrapper), Node 26.13.0, npm 11.20.0, Git 2.50.1, Docker 29.10.1 with Compose 5.8.1, running on Colima 0.10.3 (D-5).
+- **Not installed:** `psql` (use `docker compose exec db psql -U workspace workspace`), GitHub CLI (`gh`), Gradle (not needed).
 
-There is no existing functionality to preserve.
+The first inspection (2026-11-23) found only CLAUDE.md, so no earlier functionality had to be preserved.
 
 ## 2. Planned repository structure
 
@@ -303,16 +312,18 @@ All variables are listed in [DEPLOYMENT.md §3](DEPLOYMENT.md#3-environment-vari
 
 Details, rejected alternatives (Koyeb, Supabase Storage) and the cold-start strategy are in [DEPLOYMENT.md](DEPLOYMENT.md).
 
-## 12. Decisions requiring owner approval
+## 12. Architecture decisions
 
-| ID | Decision | Recommendation | Impact if changed later |
-|---|---|---|---|
-| D-1 | AI provider | **Gemini free tier** for chat and embeddings (768 dims), with Ollama as an optional local fallback | Changing the embedding model means re-embedding all chunks |
-| D-2 | Original file storage | **Don't store originals in the MVP.** Keep extracted text and chunks only. Add Supabase Storage later if needed | Low. A storage adapter can be added later |
-| D-3 | Ticket visibility for agents | **Agents see tickets assigned to them and unassigned tickets.** Admins see all | Medium. It affects queries and tests |
-| D-4 | "Sending" a reply | **Simulated:** approval records an `AGENT_REPLY` in the thread. No real email | Low. An email adapter can be added post-MVP |
-| D-5 | Local database | **Install Docker Desktop** (free for personal use), or OrbStack/Colima, for Postgres + pgvector and Testcontainers | High. Without Docker, integration tests can't run locally |
-| D-6 | Vector storage | **Own `document_chunks` table + `JdbcTemplate`** rather than Spring AI `PgVectorStore` | Low. It sits behind the `ChunkStore` interface |
-| D-7 | Spring versions | **Spring Boot 4.1.x + Spring AI 2.0.x** (latest GA) | Medium. A downgrade means the 1.x API changes |
-| D-8 | Token storage | **Bearer JWT in memory + sessionStorage, 60 min, no refresh token** | Low |
-| D-9 | Hosting accounts | Owner creates GitHub, Vercel, Render, Neon and Google AI Studio accounts. The GitHub repository is public | Needed before Phase 10 (and before Phase 6 for the AI key) |
+**Status: all approved by the owner on 2026-12-05.** A later change to any of them must be recorded here, with the reason and the date.
+
+| ID | Decision | Approved choice | Status | Impact if changed later |
+|---|---|---|---|---|
+| D-1 | AI provider | **Gemini free tier** for chat and embeddings (768 dims), with Ollama as an optional local fallback | Approved. The API key is still to be created (task 1.5); needed before Phase 5 | Changing the embedding model means re-embedding all chunks |
+| D-2 | Original file storage | **Don't store originals in the MVP.** Keep extracted text and chunks only. Add Supabase Storage later if needed | Approved | Low. A storage adapter can be added later |
+| D-3 | Ticket visibility for agents | **Agents see tickets assigned to them and unassigned tickets.** Admins see all | Approved | Medium. It affects queries and tests |
+| D-4 | "Sending" a reply | **Simulated:** approval records an `AGENT_REPLY` in the thread. No real email | Approved | Low. An email adapter can be added post-MVP |
+| D-5 | Local container runtime | Docker for Postgres + pgvector and Testcontainers. **Implemented with Colima** (free, open source) rather than Docker Desktop | Approved, in use | High. Without Docker, integration tests can't run locally |
+| D-6 | Vector storage | **Own `document_chunks` table + `JdbcTemplate`** rather than Spring AI `PgVectorStore` | Approved | Low. It sits behind the `ChunkStore` interface |
+| D-7 | Spring versions | **Spring Boot 4.1.x + Spring AI 2.0.x** (latest GA). **Implemented:** Boot 4.1.3, Spring AI BOM 2.0.1 | Approved, in use | Medium. A downgrade means the 1.x API changes |
+| D-8 | Token storage | **Bearer JWT in memory + sessionStorage, 60 min, no refresh token** | Approved | Low |
+| D-9 | Hosting accounts | Owner creates GitHub, Vercel, Render, Neon and Google AI Studio accounts. The GitHub repository is public | Approved. Accounts are still to be created; needed for the deployment spike (10.1) and the AI key (1.5) | — |
