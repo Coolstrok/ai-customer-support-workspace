@@ -18,6 +18,12 @@ AI Customer Support Workspace/
 │   └── src/
 │       ├── main/java/com/aisupport/workspace/
 │       │   ├── WorkspaceApplication.java
+│       │   ├── common/                  # BaseEntity (id, createdAt), UpdatableEntity (+updatedAt), EmailAddresses
+│       │   ├── config/                  # JpaAuditingConfig (UTC Instant timestamps)
+│       │   ├── user/                    # User, UserRole, UserRepository
+│       │   ├── customer/                # Customer, CustomerRepository
+│       │   ├── ticket/                  # Ticket (+@Version), TicketMessage (immutable), enums, repositories
+│       │   ├── audit/                   # AuditLog (immutable, jsonb details), ActorType, append-only AuditLogRepository
 │       │   └── security/HealthSecurityConfig.java   # Temporary: health probes public, every other path denied until Phase 3
 │       ├── main/resources/
 │       │   ├── application.yml          # ddl-auto=validate, open-in-view off, only `health` exposed, liveness/readiness probes
@@ -27,14 +33,15 @@ AI Customer Support Workspace/
 │       │   └── db/migration/            # V1 vector extension, V2 users, V3 customers/tickets/ticket_messages, V4 audit_logs
 │       └── test/java/com/aisupport/workspace/
 │           ├── support/                 # AbstractIntegrationTest + PostgresTestcontainersConfiguration (pgvector/pgvector:pg17)
-│           └── schema/SchemaMigrationTests.java   # Migrations apply cleanly; columns, indexes, constraints match DATABASE.md
+│           ├── schema/SchemaMigrationTests.java          # Migrations apply cleanly; columns, indexes, constraints match DATABASE.md
+│           └── persistence/RepositorySmokeTests.java     # Every entity round-trips through its repository
 └── *.md                    # Project documentation
 ```
 
 Findings from the inspection:
 
 - The folder is a Git repository (branch `main`). No remote exists yet; the GitHub repository is created under D-9.
-- Tests: one Testcontainers integration test class (18 tests). There are no JPA entities and no frontend yet.
+- Tests: two Testcontainers integration test classes (23 tests). Entities and repositories exist for V1–V4; there are no services, controllers or frontend yet.
 - Local toolchain: OpenJDK 21.0.13, Maven 3.10.0 (the project uses the Maven wrapper), Node 26.13.0, npm 11.20.0, Git 2.50.1, Docker 29.10.1 with Compose 5.8.1, running on Colima 0.10.3 (D-5).
 - **Not installed:** `psql` (use `docker compose exec db psql -U workspace workspace`), GitHub CLI (`gh`), Gradle (not needed).
 

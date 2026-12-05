@@ -1,0 +1,203 @@
+package com.aisupport.workspace.ticket;
+
+import com.aisupport.workspace.common.UpdatableEntity;
+import com.aisupport.workspace.customer.Customer;
+import com.aisupport.workspace.user.User;
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.FetchType;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
+import jakarta.persistence.Table;
+import jakarta.persistence.Version;
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.Objects;
+
+/**
+ * A support ticket. Business rules (allowed status transitions, access policy, assignment, classification
+ * handling) live in the ticket services added in Phase 4 and 6; this entity only holds state.
+ */
+@Entity
+@Table(name = "tickets")
+public class Ticket extends UpdatableEntity {
+
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(name = "customer_id", nullable = false)
+    private Customer customer;
+
+    @Column(nullable = false, length = 200)
+    private String subject;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 30)
+    private TicketStatus status = TicketStatus.OPEN;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 10)
+    private TicketPriority priority = TicketPriority.MEDIUM;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 20)
+    private TicketCategory category = TicketCategory.GENERAL;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "assigned_to_id")
+    private User assignedTo;
+
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(name = "created_by_id", nullable = false, updatable = false)
+    private User createdBy;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "classification_status", nullable = false, length = 20)
+    private ClassificationStatus classificationStatus = ClassificationStatus.PENDING;
+
+    // The AI's original suggestion, kept after a manual override for evaluation (FR-CLS-3).
+    @Enumerated(EnumType.STRING)
+    @Column(name = "ai_category", length = 20)
+    private TicketCategory aiCategory;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "ai_priority", length = 10)
+    private TicketPriority aiPriority;
+
+    @Column(name = "ai_confidence", precision = 4, scale = 3)
+    private BigDecimal aiConfidence;
+
+    @Column(name = "ai_rationale", length = 500)
+    private String aiRationale;
+
+    @Column(name = "classification_prompt_version", length = 30)
+    private String classificationPromptVersion;
+
+    @Column(name = "escalation_reason", length = 300)
+    private String escalationReason;
+
+    /** Optimistic locking: a stale update fails, and the API returns 409 (FR-TKT-8). */
+    @Version
+    @Column(nullable = false)
+    private long version;
+
+    @Column(name = "resolved_at")
+    private Instant resolvedAt;
+
+    protected Ticket() {
+        // for JPA
+    }
+
+    public Ticket(Customer customer, String subject, User createdBy) {
+        this.customer = Objects.requireNonNull(customer, "customer");
+        this.subject = Objects.requireNonNull(subject, "subject");
+        this.createdBy = Objects.requireNonNull(createdBy, "createdBy");
+    }
+
+    /** Stores the AI classification suggestion without changing the effective category/priority. */
+    public void recordAiSuggestion(TicketCategory category, TicketPriority priority, BigDecimal confidence,
+                                   String rationale, String promptVersion) {
+        this.aiCategory = category;
+        this.aiPriority = priority;
+        this.aiConfidence = confidence;
+        this.aiRationale = rationale;
+        this.classificationPromptVersion = promptVersion;
+    }
+
+    public Customer getCustomer() {
+        return customer;
+    }
+
+    public String getSubject() {
+        return subject;
+    }
+
+    public void setSubject(String subject) {
+        this.subject = Objects.requireNonNull(subject, "subject");
+    }
+
+    public TicketStatus getStatus() {
+        return status;
+    }
+
+    /** Raw setter. Callers must check the transition first (TicketStatus state machine, task 4.2). */
+    public void setStatus(TicketStatus status) {
+        this.status = Objects.requireNonNull(status, "status");
+    }
+
+    public TicketPriority getPriority() {
+        return priority;
+    }
+
+    public void setPriority(TicketPriority priority) {
+        this.priority = Objects.requireNonNull(priority, "priority");
+    }
+
+    public TicketCategory getCategory() {
+        return category;
+    }
+
+    public void setCategory(TicketCategory category) {
+        this.category = Objects.requireNonNull(category, "category");
+    }
+
+    public User getAssignedTo() {
+        return assignedTo;
+    }
+
+    public void setAssignedTo(User assignedTo) {
+        this.assignedTo = assignedTo;
+    }
+
+    public User getCreatedBy() {
+        return createdBy;
+    }
+
+    public ClassificationStatus getClassificationStatus() {
+        return classificationStatus;
+    }
+
+    public void setClassificationStatus(ClassificationStatus classificationStatus) {
+        this.classificationStatus = Objects.requireNonNull(classificationStatus, "classificationStatus");
+    }
+
+    public TicketCategory getAiCategory() {
+        return aiCategory;
+    }
+
+    public TicketPriority getAiPriority() {
+        return aiPriority;
+    }
+
+    public BigDecimal getAiConfidence() {
+        return aiConfidence;
+    }
+
+    public String getAiRationale() {
+        return aiRationale;
+    }
+
+    public String getClassificationPromptVersion() {
+        return classificationPromptVersion;
+    }
+
+    public String getEscalationReason() {
+        return escalationReason;
+    }
+
+    public void setEscalationReason(String escalationReason) {
+        this.escalationReason = escalationReason;
+    }
+
+    public long getVersion() {
+        return version;
+    }
+
+    public Instant getResolvedAt() {
+        return resolvedAt;
+    }
+
+    public void setResolvedAt(Instant resolvedAt) {
+        this.resolvedAt = resolvedAt;
+    }
+}
