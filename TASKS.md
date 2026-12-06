@@ -10,7 +10,7 @@
 ## Current progress
 
 - ✅ **Phase 0 complete.** Repository and toolchain inspection and initial research are recorded.
-- **Phase 1 partially complete.** Planning documents are drafted. Decisions D-1 to D-9 were approved on 2026-12-05 (1.4). Docker and Compose are verified through Colima. Still pending: owner sign-off on the drafted documents (1.1–1.3), the Gemini API key (1.5), and the hosting accounts (D-9, needed for 10.1).
+- **Phase 1 partially complete.** Planning documents are drafted. Decisions D-1 to D-9 were approved on 2026-12-05 (1.4). Docker and Compose are verified through Colima. The Gemini free-tier key is set up and verified (1.5). Still pending: owner sign-off on the drafted documents (1.1–1.3) and the hosting accounts (D-9, needed for 10.1).
 - **Phase 2 in progress.** Tasks 2.1–2.3, 2.5, 2.6 and 2.9 are verified. Flyway V1–V4 create the users, customers, tickets, ticket_messages and audit_logs tables; JPA entities and repositories map onto them and pass Hibernate schema validation; 23 Testcontainers tests are green. Tasks 2.4 and 2.10 are partially complete.
 - **Next implementation step.** Global exception handling with `ProblemDetail` (2.7) and `PageResponse` with pagination/sort sanitizing (2.8); then the backend Dockerfile (2.11) and the remaining typed `@ConfigurationProperties` (2.4).
 
@@ -47,7 +47,7 @@
 - [~] **1.2** Draft ARCHITECTURE.md, DATABASE.md and API_DOCUMENTATION.md — *1.1* · **Verify:** owner approval
 - [~] **1.3** Draft DEPLOYMENT.md, README.md and TASKS.md — *1.1* · **Verify:** owner approval
 - [x] **1.4** Owner resolves decisions D-1 … D-9 (ARCHITECTURE.md §12), and the docs are updated to match — *1.1–1.3* · **Verify:** decisions recorded as "Approved" in ARCHITECTURE.md. · **Result:** all nine approved by the owner on 2026-12-05 and recorded in ARCHITECTURE.md §12 and SRS §9. D-5 is implemented with Colima and D-7 with Boot 4.1.3 / Spring AI 2.0.1; the D-1 key and D-9 accounts are still to be created
-- [~] **1.5** Owner sets up prerequisites: Docker installed (D-5), Gemini API key created (D-1) — *1.4* · **Verify:** `docker run hello-world` works; the key is stored in a local `.env`, never committed. · **Progress:** Docker and Compose verified using Colima. Gemini key pending.
+- [x] **1.5** Owner sets up prerequisites: Docker installed (D-5), Gemini API key created (D-1) — *1.4* · **Verify:** `docker run hello-world` works; the key is stored in a local `.env`, never committed. · **Result:** Docker and Compose verified using Colima. Gemini free-tier key stored as `AI_PROVIDER_API_KEY` in the git-ignored `.env` (2026-12-06). Checks: model list HTTP 200; `gemini-embedding-001` returns 768 dimensions with `outputDimensionality: 768`; `gemini-3.5-flash-lite` generates text. Note: `gemini-2.5-*` models are closed to new keys, so the chat model must be a 3.x model.
 
 ## Phase 2 — Database & backend foundation
 
