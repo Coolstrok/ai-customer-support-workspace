@@ -8,17 +8,26 @@
 - **Auth:** `Authorization: Bearer <JWT>` on every endpoint except `POST /auth/login` and `GET /actuator/health` (including `/actuator/health/liveness`).
 - **Content type:** `application/json`, except document upload, which uses `multipart/form-data`.
 - **Timestamps:** ISO-8601 UTC (`2026-11-23T10:15:30Z`).
-- **Pagination:** query parameters `page` (0-based), `size` (default 20, max 100) and `sort` (e.g., `createdAt,desc`). Responses use this shape:
+- **Pagination** ✅ (shared mechanism implemented; applies to each list endpoint as it is built): query parameters `page` (0-based), `size` (default 20, max 100) and `sort` (e.g., `createdAt,desc`; repeat `sort` for several fields). Rules:
+  - A `size` above 100 is reduced to 100.
+  - Each list accepts only its own documented sort fields. Any other field returns 400 with `errors[].field = "sort"`, and the message lists the allowed fields.
+  - Without `sort`, the list's default order applies.
+  - `id` is always added as a final tiebreaker, so items don't move between pages.
+
+  Responses use this shape:
 
 ```json
 { "content": [ ... ], "page": 0, "size": 20, "totalElements": 134, "totalPages": 7 }
 ```
 
-- **Errors:** RFC 9457 Problem Details.
+- **Errors** ✅ (implemented): RFC 9457 Problem Details, content type `application/problem+json`.
+  - `type` is omitted. Per RFC 9457 §3.1, that means `about:blank`.
+  - `instance` is the request path.
+  - Validation errors (400) add an `errors` array, sorted by `field`.
+  - `detail` never contains SQL, constraint names, stack traces or framework messages. Unexpected errors return 500 with `"detail": "An unexpected error occurred"`.
 
 ```json
 {
-  "type": "about:blank",
   "title": "Validation failed",
   "status": 400,
   "detail": "One or more fields are invalid",

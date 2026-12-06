@@ -1,11 +1,11 @@
 # Architecture — AI Customer-Support Workspace
 
 > Status: **backend foundation in progress.** The Maven scaffold, local PostgreSQL service, and Flyway vector extension migration are implemented. Decisions D-1 to D-9 were approved on 2026-12-05 (§12). See TASKS.md for verified progress.
-> Last updated: 2026-12-05 (design-review fixes: state machine, async locking, Flyway URL, health probes, proxy IPs, 404 policy, open drafts)
+> Last updated: 2026-12-06 (ProblemDetail error handling and pagination, tasks 2.7–2.8)
 
 ---
 
-## 1. Actual repository structure (verified 2026-12-05)
+## 1. Actual repository structure (verified 2026-12-06)
 
 ```
 AI Customer Support Workspace/
@@ -14,11 +14,14 @@ AI Customer Support Workspace/
 ├── docker-compose.yml      # Postgres 17 + pgvector (pgvector/pgvector:pg17), bound to localhost, healthcheck, named volume
 ├── backend/                # Spring Boot 4.1.3 on Java 21, Maven wrapper
 │   ├── pom.xml             # webmvc, security, data-jpa, validation, actuator, flyway + flyway-database-postgresql,
-│   │                       # postgresql driver, Spring AI BOM 2.0.1 (no AI starter yet)
+│   │                       # postgresql driver, Spring AI BOM 2.0.1 (no AI starter yet); tests: starter-test,
+│   │                       # starter-webmvc-test (@WebMvcTest), spring-boot-testcontainers, Testcontainers
 │   └── src/
 │       ├── main/java/com/aisupport/workspace/
 │       │   ├── WorkspaceApplication.java
 │       │   ├── common/                  # BaseEntity (id, createdAt), UpdatableEntity (+updatedAt), EmailAddresses
+│       │   │   ├── error/               # ApiExceptionHandler (RFC 9457 ProblemDetail) + domain exceptions (§4 Errors)
+│       │   │   └── paging/              # PageResponse<T>, SortAllowlist (sort allowlist, size cap, id tiebreaker)
 │       │   ├── config/                  # JpaAuditingConfig (UTC Instant timestamps)
 │       │   ├── user/                    # User, UserRole, UserRepository
 │       │   ├── customer/                # Customer, CustomerRepository
@@ -26,13 +29,16 @@ AI Customer Support Workspace/
 │       │   ├── audit/                   # AuditLog (immutable, jsonb details), ActorType, append-only AuditLogRepository
 │       │   └── security/HealthSecurityConfig.java   # Temporary: health probes public, every other path denied until Phase 3
 │       ├── main/resources/
-│       │   ├── application.yml          # ddl-auto=validate, open-in-view off, only `health` exposed, liveness/readiness probes
+│       │   ├── application.yml          # ddl-auto=validate, open-in-view off, page size 20 (max 100), only `health` exposed,
+│       │   │                            # liveness/readiness probes
 │       │   │                            # (readiness includes db, liveness does not)
 │       │   ├── application-local.yml    # Binds to 127.0.0.1; Docker Compose DB defaults
 │       │   ├── application-prod.yml     # DATABASE_URL (pooled) for the app, DATABASE_MIGRATION_URL (direct) for Flyway
 │       │   └── db/migration/            # V1 vector extension, V2 users, V3 customers/tickets/ticket_messages, V4 audit_logs
 │       └── test/java/com/aisupport/workspace/
 │           ├── support/                 # AbstractIntegrationTest + PostgresTestcontainersConfiguration (pgvector/pgvector:pg17)
+│           ├── common/error/            # ApiExceptionHandlerTests (@WebMvcTest) + ErrorTestController (test-only endpoints)
+│           ├── common/paging/           # SortAllowlistTests (unit), PagingWebTests (@WebMvcTest, real query strings)
 │           ├── schema/SchemaMigrationTests.java          # Migrations apply cleanly; columns, indexes, constraints match DATABASE.md
 │           └── persistence/RepositorySmokeTests.java     # Every entity round-trips through its repository
 └── *.md                    # Project documentation
@@ -40,10 +46,10 @@ AI Customer Support Workspace/
 
 Findings from the inspection:
 
-- The folder is a Git repository (branch `main`). No remote exists yet; the GitHub repository is created under D-9.
-- Tests: two Testcontainers integration test classes (23 tests). Entities and repositories exist for V1–V4; there are no services, controllers or frontend yet.
+- The folder is a Git repository (branch `main`), pushed to the public GitHub repository `Coolstrok/ai-customer-support-workspace` (D-9).
+- Tests: 52 in total: two Testcontainers integration classes (23), two `@WebMvcTest` classes (19) and one unit class (10). Entities and repositories exist for V1–V4, plus the shared error handling and pagination; there are no services, real controllers or frontend yet.
 - Local toolchain: OpenJDK 21.0.13, Maven 3.10.0 (the project uses the Maven wrapper), Node 26.13.0, npm 11.20.0, Git 2.50.1, Docker 29.10.1 with Compose 5.8.1, running on Colima 0.10.3 (D-5).
-- **Not installed:** `psql` (use `docker compose exec db psql -U workspace workspace`), GitHub CLI (`gh`), Gradle (not needed).
+- **Not installed:** `psql` (use `docker compose exec db psql -U workspace workspace`), Gradle (not needed). The GitHub CLI (`gh`) was installed on 2026-12-06.
 
 The first inspection (2026-11-23) found only CLAUDE.md, so no earlier functionality had to be preserved.
 
@@ -132,7 +138,21 @@ flowchart LR
 
 ### 5.2 Cross-cutting
 
-- **Errors:** a `@RestControllerAdvice` maps domain exceptions to RFC 9457 `ProblemDetail`: `NotFound` → 404, `AccessDenied` → 403 (role checks and actions not allowed on a ticket the user can see), a failed `TicketAccessPolicy` check → **404** (so an agent can't learn that another agent's ticket exists), `InvalidStateTransition` → 409, validation errors → 400 with field errors, `OptimisticLock` → 409.
+- **Errors** (implemented in `common/error`): `ApiExceptionHandler` (a `@RestControllerAdvice` extending Spring's `ResponseEntityExceptionHandler`) turns every exception into an RFC 9457 `ProblemDetail`:
+  - `ResourceNotFoundException` → 404. A failed `TicketAccessPolicy` check throws this too, with the same message, so an agent can't learn that another agent's ticket exists.
+  - `ForbiddenException` and Spring Security's `AccessDeniedException` → 403. That covers role checks and actions not allowed on a ticket the user can see.
+  - `InvalidStateTransitionException` and `ConflictException` → 409. Optimistic-lock failures → 409. `DataIntegrityViolationException` → 409, as a safety net for races past the services' duplicate checks.
+  - Bean Validation on bodies, request parameters and `@Validated` services, plus `InvalidRequestParameterException` → 400 with an `errors` array of `{field, message}`, sorted by field.
+  - Spring MVC errors (malformed JSON, type mismatch, wrong method, unknown route) keep their standard statuses.
+  - Anything else → 500 with a generic message. The exception is logged server-side.
+  - **Rule:** only messages written by our own domain exceptions reach the client. Framework, database and unexpected messages are logged and replaced, so no SQL, constraint names or stack traces leak (NFR-SEC-3).
+- **Pagination** (implemented in `common/paging`): Spring's `Pageable` resolver reads `page`/`size`/`sort` (default size 20, max 100, set in `application.yml`). Each list endpoint then passes it through its own `SortAllowlist` constant:
+  - Only listed fields can be sorted on; anything else → 400. This prevents sorting by sensitive fields such as `passwordHash` and avoids 500s from unknown properties.
+  - API names can map to entity paths.
+  - The size is capped again at 100.
+  - The list's default sort applies when none is given.
+  - `id` is appended as a tiebreaker, so paging is stable.
+  - Responses use `PageResponse<T>`, never Spring's `Page` JSON.
 - **Audit:** `AuditService.record(action, entityType, entityId, details)` is called from services. For AI actions it runs in the same transaction as the business change. For login failures it runs in its own transaction.
 - **Async:** a bounded `ThreadPoolTaskExecutor` (2–4 threads, which suits the 512 MB instance) is used for classification and ingestion. Work starts from `@TransactionalEventListener(phase = AFTER_COMMIT)`, so async code never sees uncommitted rows.
 - **Configuration:** typed `@ConfigurationProperties` classes (`app.jwt.*`, `app.ai.*`, `app.rag.*`, `app.upload.*`, `app.cors.*`).
