@@ -1,7 +1,7 @@
 # Architecture — AI Customer-Support Workspace
 
 > Status: **backend foundation in progress.** The Maven scaffold, local PostgreSQL service, and Flyway vector extension migration are implemented. Decisions D-1 to D-9 were approved on 2026-12-05 (§12). See TASKS.md for verified progress.
-> Last updated: 2026-12-06 (ProblemDetail error handling and pagination, tasks 2.7–2.8)
+> Last updated: 2026-12-06 (error handling and pagination 2.7–2.8; typed properties 2.4; Dockerfile 2.11)
 
 ---
 
@@ -13,6 +13,8 @@ AI Customer Support Workspace/
 ├── .env.example            # Local DB defaults and an empty AI key placeholder (no real secrets)
 ├── docker-compose.yml      # Postgres 17 + pgvector (pgvector/pgvector:pg17), bound to localhost, healthcheck, named volume
 ├── backend/                # Spring Boot 4.1.3 on Java 21, Maven wrapper
+│   ├── Dockerfile          # Multi-stage: JDK 21 build → JRE 21 runtime, layered jar, non-root uid 10001, 512 MB JVM flags
+│   ├── .dockerignore       # Excludes target/, IDE files and .env*
 │   ├── pom.xml             # webmvc, security, data-jpa, validation, actuator, flyway + flyway-database-postgresql,
 │   │                       # postgresql driver, Spring AI BOM 2.0.1 (no AI starter yet); tests: starter-test,
 │   │                       # starter-webmvc-test (@WebMvcTest), spring-boot-testcontainers, Testcontainers
@@ -22,7 +24,9 @@ AI Customer Support Workspace/
 │       │   ├── common/                  # BaseEntity (id, createdAt), UpdatableEntity (+updatedAt), EmailAddresses
 │       │   │   ├── error/               # ApiExceptionHandler (RFC 9457 ProblemDetail) + domain exceptions (§4 Errors)
 │       │   │   └── paging/              # PageResponse<T>, SortAllowlist (sort allowlist, size cap, id tiebreaker)
-│       │   ├── config/                  # JpaAuditingConfig (UTC Instant timestamps)
+│       │   ├── config/                  # JpaAuditingConfig (UTC Instant timestamps); JwtProperties + CorsProperties (typed
+│       │   │                            # app.jwt/app.cors, validated at startup) registered by ApplicationPropertiesConfig
+│       │   ├── auth/, knowledge/, ai/, draft/, dashboard/   # package-info.java only: planned packages (§2), empty until their phase
 │       │   ├── user/                    # User, UserRole, UserRepository
 │       │   ├── customer/                # Customer, CustomerRepository
 │       │   ├── ticket/                  # Ticket (+@Version), TicketMessage (immutable), enums, repositories
@@ -32,11 +36,14 @@ AI Customer Support Workspace/
 │       │   ├── application.yml          # ddl-auto=validate, open-in-view off, page size 20 (max 100), only `health` exposed,
 │       │   │                            # liveness/readiness probes
 │       │   │                            # (readiness includes db, liveness does not)
-│       │   ├── application-local.yml    # Binds to 127.0.0.1; Docker Compose DB defaults
-│       │   ├── application-prod.yml     # DATABASE_URL (pooled) for the app, DATABASE_MIGRATION_URL (direct) for Flyway
+│       │   ├── application-local.yml    # Binds to 127.0.0.1; Docker Compose DB defaults; dev-only JWT secret, CORS localhost:5173
+│       │   ├── application-prod.yml     # DATABASE_URL (pooled) for the app, DATABASE_MIGRATION_URL (direct) for Flyway,
+│       │   │                            # PORT, forward-headers-strategy=native, Hikari pool of 5
 │       │   └── db/migration/            # V1 vector extension, V2 users, V3 customers/tickets/ticket_messages, V4 audit_logs
+│       ├── test/resources/application-test.yml   # "test" profile values for app.jwt/app.cors (not secrets)
 │       └── test/java/com/aisupport/workspace/
 │           ├── support/                 # AbstractIntegrationTest + PostgresTestcontainersConfiguration (pgvector/pgvector:pg17)
+│           ├── config/ApplicationPropertiesTests.java   # app.* binding; bad or missing values stop startup
 │           ├── common/error/            # ApiExceptionHandlerTests (@WebMvcTest) + ErrorTestController (test-only endpoints)
 │           ├── common/paging/           # SortAllowlistTests (unit), PagingWebTests (@WebMvcTest, real query strings)
 │           ├── schema/SchemaMigrationTests.java          # Migrations apply cleanly; columns, indexes, constraints match DATABASE.md
@@ -47,7 +54,7 @@ AI Customer Support Workspace/
 Findings from the inspection:
 
 - The folder is a Git repository (branch `main`), pushed to the public GitHub repository `Coolstrok/ai-customer-support-workspace` (D-9).
-- Tests: 52 in total: two Testcontainers integration classes (23), two `@WebMvcTest` classes (19) and one unit class (10). Entities and repositories exist for V1–V4, plus the shared error handling and pagination; there are no services, real controllers or frontend yet.
+- Tests: 62 in total: two Testcontainers integration classes (23), two `@WebMvcTest` classes (19) and two context-runner/unit classes (20). Entities and repositories exist for V1–V4, plus the shared error handling and pagination; there are no services, real controllers or frontend yet.
 - Local toolchain: OpenJDK 21.0.13, Maven 3.10.0 (the project uses the Maven wrapper), Node 26.13.0, npm 11.20.0, Git 2.50.1, Docker 29.10.1 with Compose 5.8.1, running on Colima 0.10.3 (D-5).
 - **Not installed:** `psql` (use `docker compose exec db psql -U workspace workspace`), Gradle (not needed). The GitHub CLI (`gh`) was installed on 2026-12-06.
 

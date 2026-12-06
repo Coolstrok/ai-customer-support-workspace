@@ -36,13 +36,13 @@ GitHub ──► GitHub Actions CI (build + test) ──► Render/Vercel auto-d
 
 | Variable | Used by | Example / note |
 |---|---|---|
-| `SPRING_PROFILES_ACTIVE` | backend | `local` / `prod` |
+| `SPRING_PROFILES_ACTIVE` | backend | `local` / `prod`. The Docker image defaults to `prod` |
 | `DATABASE_URL` | backend | `jdbc:postgresql://<host>/<db>?sslmode=require` (Neon pooled host) |
 | `DATABASE_MIGRATION_URL` | backend | Neon **direct** (non-pooled) host, used only by Flyway (`spring.flyway.url`). Locally the same as `DATABASE_URL` |
 | `DATABASE_USERNAME` / `DATABASE_PASSWORD` | backend | secret |
-| `JWT_SECRET` | backend | ≥ 32 random bytes, base64. Secret |
-| `JWT_EXPIRATION_MINUTES` | backend | `60` |
-| `CORS_ALLOWED_ORIGINS` | backend | `https://<app>.vercel.app,http://localhost:5173` |
+| `JWT_SECRET` | backend | Secret. Generate with `openssl rand -base64 32`. Startup fails if it is unset, not base64, or shorter than 32 bytes. The `local` and `test` profiles have non-secret dev defaults |
+| `JWT_EXPIRATION_MINUTES` | backend | `60` (default). Must be 1–1440 |
+| `CORS_ALLOWED_ORIGINS` | backend | `https://<app>.vercel.app,http://localhost:5173`. Exact origins only: no trailing slash, path or wildcard. Startup fails otherwise. The `local` profile defaults to `http://localhost:5173` |
 | `AI_PROVIDER_API_KEY` (e.g. `GOOGLE_API_KEY`) | backend | secret |
 | `AI_CHAT_MODEL` | backend | Gemini chat model ID, chosen at Phase 6 |
 | `AI_EMBEDDING_MODEL` | backend | `gemini-embedding-001` |
@@ -51,8 +51,10 @@ GitHub ──► GitHub Actions CI (build + test) ──► Render/Vercel auto-d
 | `UPLOAD_MAX_SIZE_MB` | backend | `10` |
 | `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` | backend | Used only when no admin exists. Secret |
 | `DEMO_DATA_ENABLED` | backend | `true` for the demo deployment |
-| `JAVA_TOOL_OPTIONS` | backend (Render) | JVM memory flags (see §2) |
+| `JAVA_TOOL_OPTIONS` | backend (Render) | JVM memory flags (see §2). The Dockerfile already sets `-XX:MaxRAMPercentage=75 -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:+ExitOnOutOfMemoryError`; set it on Render only to change them |
 | `VITE_API_BASE_URL` | frontend (build time) | `https://<service>.onrender.com` |
+
+Typed settings (`app.jwt.*`, `app.cors.*`; `config/*Properties`) are checked at startup. A missing or malformed value stops the app, and the error names the variable, e.g. `JWT_SECRET is not set`. The `prod` profile also sets `server.forward-headers-strategy=native` (real client IP behind Render's proxy) and a Hikari pool of 5 connections.
 
 `.env.example` (with no real values) is committed. `.env` is gitignored. Production values live only in the Render, Vercel and GitHub secret stores.
 
@@ -83,6 +85,35 @@ export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock   # socket pat
 ```
 
 Docker Desktop and the GitHub Actions Ubuntu runners need neither variable.
+
+### Building and running the production image locally
+
+`backend/Dockerfile` is a multi-stage build:
+- A JDK 21 stage builds the jar with the Maven wrapper. Tests are skipped there and run in CI.
+- A JRE 21 runtime stage holds Spring Boot's extracted layers and runs as a non-root `app` user (uid 10001).
+- The image defaults to the `prod` profile and the memory flags above.
+
+It needs no BuildKit features, so the classic builder on Colima works too.
+
+```bash
+cd backend && docker build -t ai-support-backend .
+# Against the Compose database, with Render's port and memory limit:
+docker run --rm --network ai-support-workspace_default --memory=512m -p 127.0.0.1:18080:10000 \
+  -e PORT=10000 -e DATABASE_URL=jdbc:postgresql://db:5432/workspace \
+  -e DATABASE_MIGRATION_URL=jdbc:postgresql://db:5432/workspace \
+  -e DATABASE_USERNAME=workspace -e DATABASE_PASSWORD=workspace \
+  -e JWT_SECRET="$(openssl rand -base64 32)" -e CORS_ALLOWED_ORIGINS=https://example.vercel.app \
+  ai-support-backend
+curl http://127.0.0.1:18080/actuator/health/readiness
+```
+
+Verified on 2026-12-06 (arm64, Colima):
+- Ready in about 6 s, using about 209 MB of the 512 MB limit.
+- Image size about 550 MB.
+- Liveness and readiness return `UP`; other paths return 403 until Phase 3.
+- A missing or malformed `JWT_SECRET` or `CORS_ALLOWED_ORIGINS` stops startup with a named error.
+
+Render builds for amd64. The base images are multi-arch, so the same Dockerfile applies, but the first Render build (10.1) is the real check.
 
 ## 5. CI pipeline (planned: `.github/workflows/ci.yml`)
 

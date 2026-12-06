@@ -1,11 +1,16 @@
 server:
   port: ${PORT:8080}
+  # Render's proxy sets X-Forwarded-For; take the client IP from it (rate limiting, audit_logs.ip_address).
+  forward-headers-strategy: native
 
 spring:
   datasource:
     url: ${DATABASE_URL}
     username: ${DATABASE_USERNAME}
     password: ${DATABASE_PASSWORD}
+    hikari:
+      # Small pool: 512 MB instance, and Neon's pooler multiplexes connections anyway.
+      maximum-pool-size: 5
   flyway:
     url: ${DATABASE_MIGRATION_URL}
     user: ${DATABASE_USERNAME}

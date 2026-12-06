@@ -1,0 +1,10 @@
+# Keep the build context small and never send local secrets or build output to Docker.
+target/
+.idea/
+.vscode/
+*.iml
+.env
+.env.*
+*.log
+Dockerfile
+.dockerignore

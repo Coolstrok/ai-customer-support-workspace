@@ -1,0 +1,6 @@
+# Values for the "test" profile (AbstractIntegrationTest). Not secrets.
+app:
+  jwt:
+    secret: dGVzdC1wcm9maWxlLW9ubHktand0LXNlY3JldC1ub3QtZm9yLXByb2R1Y3Rpb24=
+  cors:
+    allowed-origins: http://localhost:5173
