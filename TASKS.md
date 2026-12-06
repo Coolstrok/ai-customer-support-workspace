@@ -10,7 +10,7 @@
 ## Current progress
 
 - ✅ **Phase 0 complete.** Repository and toolchain inspection and initial research are recorded.
-- **Phase 1 partially complete.** Planning documents are drafted. Decisions D-1 to D-9 were approved on 2026-12-05 (1.4). Docker and Compose are verified through Colima. The Gemini free-tier key is set up and verified (1.5). Still pending: owner sign-off on the drafted documents (1.1–1.3) and the hosting accounts (D-9, needed for 10.1).
+- **Phase 1 partially complete.** Planning documents are drafted. Decisions D-1 to D-9 were approved on 2026-12-05 (1.4). Docker and Compose are verified through Colima. The Gemini free-tier key is set up and verified (1.5). Still pending: owner sign-off on the drafted documents (1.1–1.3) and the Render, Neon and Vercel accounts (D-9, needed for 10.1). The GitHub repository is created and `main` is pushed (2026-12-06).
 - **Phase 2 in progress.** Tasks 2.1–2.3, 2.5, 2.6 and 2.9 are verified. Flyway V1–V4 create the users, customers, tickets, ticket_messages and audit_logs tables; JPA entities and repositories map onto them and pass Hibernate schema validation; 23 Testcontainers tests are green. Tasks 2.4 and 2.10 are partially complete.
 - **Next implementation step.** Global exception handling with `ProblemDetail` (2.7) and `PageResponse` with pagination/sort sanitizing (2.8); then the backend Dockerfile (2.11) and the remaining typed `@ConfigurationProperties` (2.4).
 
@@ -180,7 +180,7 @@
 ## Phase 10 — Cloud deployment & CI/CD
 
 - [ ] **10.0** Re-verify the free tiers (Vercel Hobby terms, Render, Neon, official Gemini limits) and update DEPLOYMENT.md — · **Verify:** sources dated
-- [ ] **10.1** **Deployment spike (Day 2):** owner creates the GitHub repository and the Render, Neon and Vercel accounts (D-9); push the repository — *2.11, 1.4*
+- [ ] **10.1** **Deployment spike (Day 2):** owner creates the GitHub repository and the Render, Neon and Vercel accounts (D-9); push the repository — *2.11, 1.4* · **Progress:** GitHub repository created (public) and `main` pushed on 2026-12-06. Render, Neon and Vercel are still pending
 - [ ] **10.2** Neon project; Flyway runs against Neon from the Render deploy over the direct connection (`DATABASE_MIGRATION_URL`), the app over the pooled one — *10.1* · **Verify:** `flyway_schema_history` exists on Neon
 - [ ] **10.3** Render Docker web service with env vars and health check path `/actuator/health/liveness` — *10.2* · **Verify:** live `/actuator/health` is `UP`; the cold start is measured and recorded; a failed login from a known IP shows that IP in the audit log
 - [ ] **10.4** GitHub Actions CI: backend `verify` (with Testcontainers), frontend lint, test and build, triggered on push and PR — *2.9, 8.1* · **Verify:** green run on GitHub
