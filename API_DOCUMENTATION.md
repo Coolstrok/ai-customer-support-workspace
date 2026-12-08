@@ -56,8 +56,13 @@
 
 | Method | Path | Roles | Description |
 |---|---|---|---|
-| POST | `/auth/login` | public | Exchange email and password for a JWT |
-| GET | `/auth/me` | A, S | Current user |
+| POST | `/auth/login` ✅ | public | Exchange email and password for a JWT. 400 for blank fields; 401 `"Invalid email or password"` for every failure (unknown email, wrong password, deactivated account) |
+| GET | `/auth/me` ✅ | A, S | Current user (`UserResponse`) |
+
+Tokens: send `Authorization: Bearer <accessToken>`.
+- A missing token gets 401 with `WWW-Authenticate: Bearer`.
+- An invalid, expired or revoked token gets 401 with `WWW-Authenticate: Bearer error="invalid_token"`.
+- A token stops working as soon as its user is deactivated or changes role. Sign in again to get a new one.
 
 `POST /auth/login`
 

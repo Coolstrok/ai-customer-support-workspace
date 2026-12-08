@@ -24,14 +24,16 @@ AI Customer Support Workspace/
 │       │   ├── common/                  # BaseEntity (id, createdAt), UpdatableEntity (+updatedAt), EmailAddresses
 │       │   │   ├── error/               # ApiExceptionHandler (RFC 9457 ProblemDetail) + domain exceptions (§4 Errors)
 │       │   │   └── paging/              # PageResponse<T>, SortAllowlist (sort allowlist, size cap, id tiebreaker)
-│       │   ├── config/                  # JpaAuditingConfig (UTC Instant timestamps); JwtProperties + CorsProperties (typed
+│       │   ├── config/                  # ClockConfig (injectable UTC Clock), JpaAuditingConfig (UTC Instant timestamps); JwtProperties + CorsProperties (typed
 │       │   │                            # app.jwt/app.cors, validated at startup) registered by ApplicationPropertiesConfig
-│       │   ├── auth/, knowledge/, ai/, draft/, dashboard/   # package-info.java only: planned packages (§2), empty until their phase
-│       │   ├── user/                    # User, UserRole, UserRepository
+│       │   ├── knowledge/, ai/, draft/, dashboard/   # package-info.java only: planned packages (§2), empty until their phase
+│       │   ├── user/                    # User, UserRole, UserRepository, UserResponse (DTO without passwordHash)
 │       │   ├── customer/                # Customer, CustomerRepository
 │       │   ├── ticket/                  # Ticket (+@Version), TicketMessage (immutable), enums, repositories
 │       │   ├── audit/                   # AuditLog (immutable, jsonb details), ActorType, append-only AuditLogRepository
-│       │   └── security/HealthSecurityConfig.java   # Temporary: health probes public, every other path denied until Phase 3
+│       │   ├── auth/                    # AuthController (POST /login, GET /me), AuthService, LoginRequest/LoginResponse
+│       │   └── security/                # SecurityConfig, JwtService, UserTokenAuthenticationConverter (revocation),
+│       │                                # AuthenticatedUser (principal), ProblemDetailSecurityHandlers (401/403 bodies)
 │       ├── main/resources/
 │       │   ├── application.yml          # ddl-auto=validate, open-in-view off, page size 20 (max 100), only `health` exposed,
 │       │   │                            # liveness/readiness probes
@@ -42,7 +44,9 @@ AI Customer Support Workspace/
 │       │   └── db/migration/            # V1 vector extension, V2 users, V3 customers/tickets/ticket_messages, V4 audit_logs
 │       ├── test/resources/application-test.yml   # "test" profile values for app.jwt/app.cors (not secrets)
 │       └── test/java/com/aisupport/workspace/
-│           ├── support/                 # AbstractIntegrationTest + PostgresTestcontainersConfiguration (pgvector/pgvector:pg17)
+│           ├── support/                 # AbstractIntegrationTest (+MockMvc), PostgresTestcontainersConfiguration, TestUsers
+│           ├── auth/AuthIntegrationTests.java    # Login, /me, revocation, public paths, admin-only health details, CORS
+│           ├── security/JwtServiceTests.java     # Claims, expiry, tampering, foreign key, alg none
 │           ├── config/ApplicationPropertiesTests.java   # app.* binding; bad or missing values stop startup
 │           ├── common/error/            # ApiExceptionHandlerTests (@WebMvcTest) + ErrorTestController (test-only endpoints)
 │           ├── common/paging/           # SortAllowlistTests (unit), PagingWebTests (@WebMvcTest, real query strings)
@@ -176,9 +180,23 @@ flowchart LR
 
 ## 6. Authentication & authorization design
 
-- **Login:** `POST /api/v1/auth/login` → `AuthenticationManager` (DAO provider, BCrypt) → returns `{ accessToken, expiresIn, user }`.
-- **Token:** HS256 JWT signed with a secret of at least 256 bits from `JWT_SECRET`. Claims: `sub` (user ID), `email`, `role`, `iat`, `exp`, and `tv` (token version). Lifetime is 60 min. There is no refresh token in the MVP.
-- **Revocation:** `users.token_version` is incremented on deactivation or role change. The filter rejects tokens whose `tv` does not match, which handles FR-AUTH-5 without a token blocklist. The filter does one cheap primary-key lookup per request.
+- **Login** (implemented): `POST /api/v1/auth/login` → `AuthService` → returns `{ accessToken, tokenType, expiresIn, user }`.
+  - It looks up the normalized email and checks the password with BCrypt (cost 10).
+  - Unknown email, wrong password and deactivated account all get the same 401 body.
+  - An unknown email is still compared against a dummy BCrypt hash, so response timing doesn't reveal which emails exist.
+  - This replaces the planned `AuthenticationManager`: calling the encoder directly keeps these rules, and the audit and rate-limit hooks, in one readable method.
+- **Token** (implemented, `security/JwtService`): HS256 JWT signed with a secret of at least 256 bits from `JWT_SECRET`.
+  - Claims: `iss` (`ai-support-workspace`), `sub` (user ID), `email`, `role`, `iat`, `exp` and `tv` (token version).
+  - Lifetime 60 min, with a 30 s clock skew. There is no refresh token in the MVP.
+  - Validation uses Spring Security's OAuth2 resource server (Nimbus), configured for HS256 and our issuer only. Malformed, foreign-key, `alg: none`, wrong-issuer and expired tokens get 401 with `WWW-Authenticate: Bearer error="invalid_token"`.
+  - This replaces the planned hand-written `JwtAuthenticationFilter`: the framework's bearer filter does the parsing, and our code only adds the revocation rule below.
+- **Revocation** (implemented, `security/UserTokenAuthenticationConverter`): `users.token_version` is incremented on deactivation or role change. Each request does one primary-key lookup and rejects the token if the user is missing or inactive, or if `tv` doesn't match. This handles FR-AUTH-5 without a token blocklist. The request's principal is an `AuthenticatedUser` built from the current database row.
+- **Filter chain** (implemented, `security/SecurityConfig`):
+  - Stateless, with CSRF, form login, HTTP Basic and sessions off.
+  - Public: `POST /api/v1/auth/login` and the three health endpoints. Every other `/api/**` path needs a token. Any other path is denied.
+  - 401 and 403 from the filter chain are RFC 9457 problems with fixed texts (`ProblemDetailSecurityHandlers`).
+  - CORS allows only `CORS_ALLOWED_ORIGINS`: methods GET, POST, PUT, PATCH, DELETE and OPTIONS; headers `Authorization` and `Content-Type`; exposes `Location` and `Retry-After`; no credentials.
+  - Health component details are shown only to `ADMIN` (`show-details: when-authorized`).
 - **Transport:** an `Authorization: Bearer` header rather than cookies. This avoids cross-site cookie and CSRF complexity between the Vercel and Render domains. CSRF is disabled because the API is stateless and uses no cookies.
 - **Role rules:** method-level `@PreAuthorize("hasRole('ADMIN')")` on user, audit and knowledge-write endpoints.
 - **Resource rules:** `TicketAccessPolicy.check(user, ticket)` runs in every ticket, message and draft service method: an admin can access everything, and an agent can access a ticket that is assigned to them or unassigned. Drafts and messages inherit access from their ticket.

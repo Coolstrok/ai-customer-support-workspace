@@ -28,7 +28,9 @@ management:
         include: health
   endpoint:
     health:
-      show-details: never
+      # Component details (e.g. db) only for a signed-in ADMIN (task 2.10); everyone else sees just the status.
+      show-details: when-authorized
+      roles: ADMIN
       probes:
         enabled: true
       group:
