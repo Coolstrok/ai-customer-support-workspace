@@ -32,6 +32,17 @@ class TicketTests {
     }
 
     @Test
+    void closingKeepsTheResolutionTime() {
+        Ticket ticket = ticket();
+        ticket.changeStatus(TicketStatus.IN_PROGRESS, T1);
+        ticket.changeStatus(TicketStatus.RESOLVED, T1);
+
+        ticket.changeStatus(TicketStatus.CLOSED, T1.plusSeconds(60));
+
+        assertThat(ticket.getResolvedAt()).isEqualTo(T1);
+    }
+
+    @Test
     void invalidTransitionIsRejectedAndLeavesTheTicketUnchanged() {
         Ticket ticket = ticket();
 

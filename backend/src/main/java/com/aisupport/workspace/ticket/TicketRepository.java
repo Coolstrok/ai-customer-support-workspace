@@ -1,6 +1,10 @@
 package com.aisupport.workspace.ticket;
 
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
+
+import com.aisupport.workspace.user.UserRole;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -8,6 +12,8 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 public interface TicketRepository extends JpaRepository<Ticket, Long>, JpaSpecificationExecutor<Ticket> {
 
@@ -18,4 +24,12 @@ public interface TicketRepository extends JpaRepository<Ticket, Long>, JpaSpecif
 
     @EntityGraph(attributePaths = {"customer", "assignedTo"})
     Optional<Ticket> findWithDetailsById(Long id);
+
+    /** Every active user with {@code role}, with their count of tickets in {@code statuses} (zero included). */
+    @Query("""
+            select new com.aisupport.workspace.ticket.AgentLoad(u.id, count(t.id))
+            from User u left join Ticket t on t.assignedTo = u and t.status in :statuses
+            where u.role = :role and u.active = true
+            group by u.id""")
+    List<AgentLoad> loadsByRole(@Param("role") UserRole role, @Param("statuses") Collection<TicketStatus> statuses);
 }

@@ -24,6 +24,10 @@ app:
   seed:
     admin-email: ${SEED_ADMIN_EMAIL:}
     admin-password: ${SEED_ADMIN_PASSWORD:}
+  # Optional synthetic demo data (2 agents, 10 customers, 20 tickets), created once.
+  demo:
+    enabled: ${DEMO_DATA_ENABLED:false}
+    agent-password: ${DEMO_AGENT_PASSWORD:}
 
 management:
   endpoints:

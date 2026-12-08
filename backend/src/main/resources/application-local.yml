@@ -17,3 +17,6 @@ app:
     # Local development only (the server binds to 127.0.0.1). Production has no defaults.
     admin-email: ${SEED_ADMIN_EMAIL:admin@demo.local}
     admin-password: ${SEED_ADMIN_PASSWORD:local-admin-password}
+  demo:
+    enabled: ${DEMO_DATA_ENABLED:true}
+    agent-password: ${DEMO_AGENT_PASSWORD:local-agent-password}

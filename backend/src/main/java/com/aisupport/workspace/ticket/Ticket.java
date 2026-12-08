@@ -135,7 +135,8 @@ public class Ticket extends UpdatableEntity {
         }
         if (target == TicketStatus.RESOLVED) {
             resolvedAt = now;
-        } else if (status == TicketStatus.RESOLVED) {
+        } else if (target.isOpen()) {
+            // Reopening clears the stamp; closing keeps it, so a closed ticket still says when it was resolved.
             resolvedAt = null;
         }
         status = target;

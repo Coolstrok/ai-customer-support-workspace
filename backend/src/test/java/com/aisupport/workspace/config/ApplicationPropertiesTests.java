@@ -119,6 +119,16 @@ class ApplicationPropertiesTests {
     }
 
     @Test
+    void demoDataIsOffByDefaultAndNeedsAPasswordWhenOn() {
+        withValid().run(context -> assertThat(context.getBean(DemoProperties.class).enabled()).isFalse());
+        withValid("app.demo.enabled=true").run(context -> assertThat(context).hasFailed()
+                .getFailure().rootCause().hasMessageContaining("DEMO_AGENT_PASSWORD"));
+        withValid("app.demo.enabled=true", "app.demo.agent-password=a-demo-password")
+                .run(context -> assertThat(context.getBean(DemoProperties.class).toString())
+                        .doesNotContain("a-demo-password"));
+    }
+
+    @Test
     void originWithPortIsAllowed() {
         withValid("app.cors.allowed-origins=http://127.0.0.1:5173").run(context -> assertThat(context).hasNotFailed());
     }

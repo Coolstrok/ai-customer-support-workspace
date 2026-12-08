@@ -50,7 +50,8 @@ GitHub ──► GitHub Actions CI (build + test) ──► Render/Vercel auto-d
 | `RAG_TOP_K` / `RAG_MIN_SIMILARITY` | backend | `5` / calibrated by evaluation |
 | `UPLOAD_MAX_SIZE_MB` | backend | `10` |
 | `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` | backend | Optional. Creates the first admin at startup only when no admin exists; harmless to leave set. Set both or neither; the password must be 12 characters to 72 bytes, or startup fails. Secret. The `local` profile seeds `admin@demo.local` / `local-admin-password` |
-| `DEMO_DATA_ENABLED` | backend | `true` for the demo deployment |
+| `DEMO_DATA_ENABLED` | backend | `true` for the demo deployment: creates 2 demo agents, 10 customers (`@example.com`) and 20 tickets once (skipped if `alex.agent@demo.local` exists). Default `false`; the `local` profile defaults it to `true` |
+| `DEMO_AGENT_PASSWORD` | backend | Required when `DEMO_DATA_ENABLED=true` (12 characters to 72 bytes, or startup fails). Login password of both demo agents (`alex.agent@demo.local`, `sam.support@demo.local`). Secret. The `local` profile uses `local-agent-password` |
 | `JAVA_TOOL_OPTIONS` | backend (Render) | JVM memory flags (see §2). The Dockerfile already sets `-XX:MaxRAMPercentage=75 -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:+ExitOnOutOfMemoryError`; set it on Render only to change them |
 | `VITE_API_BASE_URL` | frontend (build time) | `https://<service>.onrender.com` |
 

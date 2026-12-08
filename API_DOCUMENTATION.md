@@ -1,6 +1,6 @@
 # API Documentation — AI Customer-Support Workspace
 
-> Status: **planned contract, not yet implemented.** Each endpoint will be marked ✅ once it is implemented and tested. An OpenAPI/Swagger UI (springdoc) may be added in Phase 11 if it is compatible with Spring Boot 4.
+> Status: **partly implemented.** Endpoints marked ✅ are implemented and covered by integration tests (auth, users, customers, tickets); the rest are the planned contract. An OpenAPI/Swagger UI (springdoc) may be added in Phase 11 if it is compatible with Spring Boot 4.
 
 ## Conventions
 
@@ -96,28 +96,49 @@ Rules:
 
 ## Customers
 
+Customers are the people who raise tickets; they do not log in. Both roles can manage them.
+
 | Method | Path | Roles | Description |
 |---|---|---|---|
-| GET | `/customers?q&page&size&sort` | A, S | Search by name, email or company |
-| POST | `/customers` | A, S | `{ name, email, company?, phone? }` → 201 |
-| GET | `/customers/{id}` | A, S | Customer detail |
-| PUT | `/customers/{id}` | A, S | Update |
-| GET | `/customers/{id}/tickets?page&size` | A, S | That customer's tickets, filtered by the caller's access |
+| GET | `/customers?q&page&size&sort` ✅ | A, S | Search by name, email or company (case-insensitive substring; `%` and `_` are matched literally). Sort fields: `name` (default, asc), `email`, `company`, `createdAt` |
+| POST | `/customers` ✅ | A, S | `{ name ≤120, email, company? ≤120, phone? ≤40 }` → 201 with `Location: /api/v1/customers/{id}`. 409 if the email is already used |
+| GET | `/customers/{id}` ✅ | A, S | Customer detail. 404 if unknown |
+| PUT | `/customers/{id}` ✅ | A, S | Replace the fields above. 409 if the new email belongs to another customer |
+| GET | `/customers/{id}/tickets?page&size&sort` ✅ | A, S | That customer's tickets, filtered by the caller's access (same sort fields as `/tickets`) |
 
 ## Tickets
 
+**Access (D-3):** an admin sees every ticket; an agent sees unassigned tickets and tickets assigned to them. A ticket the caller cannot access returns **404**, not 403, so its existence is not revealed. S\* below means "an agent, for a ticket they can access".
+
+**Status rules** (state machine; anything else is 409 `"Invalid state transition"`):
+
+| From | Allowed targets |
+|---|---|
+| OPEN | IN_PROGRESS, ESCALATED, WAITING_ON_CUSTOMER |
+| IN_PROGRESS | WAITING_ON_CUSTOMER, ESCALATED, RESOLVED |
+| WAITING_ON_CUSTOMER | IN_PROGRESS, RESOLVED (and WAITING_ON_CUSTOMER again after another reply) |
+| ESCALATED | IN_PROGRESS, WAITING_ON_CUSTOMER, RESOLVED — **admins only** (403 for agents) |
+| RESOLVED | CLOSED, IN_PROGRESS (reopen) |
+| CLOSED | — |
+
+Through `PATCH /status` you can set IN_PROGRESS, RESOLVED and CLOSED. ESCALATED needs the escalate action (it records a reason) and WAITING_ON_CUSTOMER is set by approving a reply (Phase 7); both are 400 here. RESOLVED stamps `resolvedAt`; reopening clears it, closing keeps it.
+
+**Optimistic locking:** status and assignment changes carry the `version` the client last saw. If it is stale, the response is 409 `"Concurrent modification"`; reload and retry. Every successful change returns the ticket with its new `version`.
+
 | Method | Path | Roles | Description |
 |---|---|---|---|
-| GET | `/tickets?status&priority&category&assignee=me\|unassigned\|{id}&q&page&size&sort` | A, S | List. Agents get only the tickets they can access |
-| POST | `/tickets` | A, S | Create `{ customerId, subject, message }` → 201. Classification starts asynchronously |
-| GET | `/tickets/{id}` | A, S\* | Detail, including classification fields |
-| PATCH | `/tickets/{id}/status` | A, S\* | `{ status, version }`. 409 on an invalid transition or a stale version |
-| PATCH | `/tickets/{id}/assignment` | A, S\* | `{ assigneeId \| null, version }`. Agents can only assign themselves |
-| PATCH | `/tickets/{id}/classification` | A, S\* | Manual override `{ category, priority, version }` |
-| POST | `/tickets/{id}/classification/retry` | A, S\* | Re-run AI classification → 202 |
-| POST | `/tickets/{id}/escalate` | A, S\* | `{ reason }` |
-| GET | `/tickets/{id}/messages` | A, S\* | Thread, oldest first |
-| POST | `/tickets/{id}/messages` | A, S\* | `{ type: CUSTOMER \| INTERNAL_NOTE, body }`. `AGENT_REPLY` messages can be created **only** through draft approval |
+| GET | `/tickets?status&priority&category&assignee&customerId&q&page&size&sort` ✅ | A, S | List, scoped as above. `assignee` = `me`, `unassigned` or a user ID (anything else is 400). `q` searches the subject and the customer's name and email. Sort fields: `createdAt` (default, desc), `updatedAt`, `subject` |
+| POST | `/tickets` ✅ | A, S | Create `{ customerId, subject ≤200, message ≤10000 }` → 201 with `Location`. Stores the first `CUSTOMER` message. Classification starts with status `PENDING`; the async AI run is added in Phase 6 (task 6.3) |
+| GET | `/tickets/{id}` ✅ | A, S\* | Detail, including classification fields |
+| PATCH | `/tickets/{id}/status` ✅ | A, S\* | `{ status, version }`. See the status rules above |
+| PATCH | `/tickets/{id}/assignment` ✅ | A, S\* | `{ assigneeId \| null, version }`. An agent may only assign the ticket to themselves or release their own ticket (403 otherwise). The assignee must be an active user (400 on `assigneeId`) |
+| PATCH | `/tickets/{id}/classification` | A, S\* | Manual override `{ category, priority, version }` (Phase 6) |
+| POST | `/tickets/{id}/classification/retry` | A, S\* | Re-run AI classification → 202 (Phase 6) |
+| POST | `/tickets/{id}/escalate` ✅ | A, S\* | `{ reason ≤300 }`. Allowed from OPEN, IN_PROGRESS and WAITING_ON_CUSTOMER |
+| GET | `/tickets/{id}/messages` ✅ | A, S\* | Thread, oldest first |
+| POST | `/tickets/{id}/messages` ✅ | A, S\* | `{ type: CUSTOMER \| INTERNAL_NOTE, body ≤10000 }` → 201. `AGENT_REPLY` is 400: replies are created **only** through draft approval. A `CUSTOMER` message on a CLOSED ticket is 409; on a WAITING_ON_CUSTOMER ticket it moves the ticket back to IN_PROGRESS |
+
+Status changes, assignments and escalations are written to the audit log with the old and new values.
 
 `TicketResponse`:
 
@@ -131,7 +152,7 @@ Rules:
     "status": "COMPLETED", "aiCategory": "BILLING", "aiPriority": "HIGH",
     "confidence": 0.91, "rationale": "Customer reports duplicate charge", "promptVersion": "classify-v1"
   },
-  "escalationReason": null, "version": 3,
+  "escalationReason": null, "resolvedAt": null, "version": 3,
   "createdAt": "2026-11-23T10:15:30Z", "updatedAt": "2026-11-23T10:20:00Z"
 }
 ```

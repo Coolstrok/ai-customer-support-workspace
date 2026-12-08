@@ -21,18 +21,23 @@ AI Customer Support Workspace/
 │   └── src/
 │       ├── main/java/com/aisupport/workspace/
 │       │   ├── WorkspaceApplication.java
-│       │   ├── common/                  # BaseEntity (id, createdAt), UpdatableEntity (+updatedAt), EmailAddresses, ClientIp
+│       │   ├── common/                  # BaseEntity (id, createdAt), UpdatableEntity (+updatedAt), EmailAddresses, ClientIp,
+│       │   │                            # LikePatterns (escaped, case-insensitive LIKE search)
 │       │   │   ├── error/               # ApiExceptionHandler (RFC 9457 ProblemDetail) + domain exceptions (§4 Errors)
 │       │   │   └── paging/              # PageResponse<T>, SortAllowlist (sort allowlist, size cap, id tiebreaker)
-│       │   ├── config/                  # ClockConfig (injectable UTC Clock), JpaAuditingConfig (UTC Instant timestamps); JwtProperties, CorsProperties, SeedProperties
-│       │   │                            # (typed app.jwt/app.cors/app.seed, validated at startup) registered by ApplicationPropertiesConfig
+│       │   ├── config/                  # ClockConfig (injectable UTC Clock), JpaAuditingConfig (UTC Instant timestamps); JwtProperties, CorsProperties, SeedProperties,
+│       │   │                            # DemoProperties (typed app.jwt/app.cors/app.seed/app.demo, validated at startup) registered by ApplicationPropertiesConfig
 │       │   ├── knowledge/, ai/, draft/, dashboard/   # package-info.java only: planned packages (§2), empty until their phase
 │       │   ├── user/                    # User, UserRole, UserRepository; UserController + UserService (admin user
 │       │   │                            # management, self-protection rules, audited); DTOs: UserResponse (no passwordHash),
 │       │   │                            # Create/UpdateUserRequest, UpdateUserStatusRequest, AgentSummary;
 │       │   │                            # AdminSeeder (first admin from SEED_ADMIN_*, idempotent)
-│       │   ├── customer/                # Customer, CustomerRepository
-│       │   ├── ticket/                  # Ticket (+@Version), TicketMessage (immutable), enums, repositories
+│       │   ├── customer/                # Customer, CustomerRepository (escaped search), CustomerService, CustomerController, DTOs
+│       │   ├── ticket/                  # Ticket (+@Version, changeStatus/escalate), TicketStatus (state machine), TicketMessage
+│       │   │                            # (immutable), enums, repositories; TicketAccessPolicy + TicketSpecifications (D-3 scoping
+│       │   │                            # in SQL), AssigneeFilter, TicketService, TicketController, DTOs; AssignmentService
+│       │   │                            # (fewest open tickets, round-robin ties; called from Phase 6 task 6.3), AgentLoad
+│       │   ├── demo/                    # DemoDataSeeder: 2 agents, 10 customers, 20 tickets when app.demo.enabled (idempotent)
 │       │   ├── audit/                   # AuditLog (immutable, jsonb details), ActorType, AuditAction, AuditService, append-only AuditLogRepository
 │       │   ├── auth/                    # AuthController (POST /login, GET /me), AuthService, LoginRequest/LoginResponse
 │       │   └── security/                # SecurityConfig, JwtService, LoginRateLimiter, UserTokenAuthenticationConverter (revocation),
@@ -51,6 +56,11 @@ AI Customer Support Workspace/
 │           ├── auth/AuthIntegrationTests.java    # Login, /me, revocation, audit rows, rate limit, health details, CORS
 │           ├── auth/ForwardedClientIpTests.java  # Real server: X-Forwarded-For IP is rate-limited and audited
 │           ├── user/AdminSeederTests.java        # Seeding is idempotent and never takes over an existing account
+│           ├── customer/CustomerIntegrationTests.java   # Customers API: CRUD, search escaping, duplicates, sorting
+│           ├── ticket/                  # TicketStatusTests + TicketTests + TicketAccessPolicyTests + AssignmentServiceTests (unit);
+│           │                            # TicketIntegrationTests (API, scoping, state rules, locking, audit),
+│           │                            # AssignmentIntegrationTests (load query, auto-assign)
+│           ├── demo/DemoDataSeederTests.java     # Demo data: counts, every status, consistency, idempotent, off by default
 │           ├── user/UserManagementIntegrationTests.java   # Users API: 403 for agents, rules, revocation, audit
 │           ├── security/JwtServiceTests.java     # Claims, expiry, tampering, foreign key, alg none
 │           ├── security/LoginRateLimiterTests.java   # Per-IP/per-email limits, sliding window, Retry-After, sweep
@@ -65,7 +75,7 @@ AI Customer Support Workspace/
 Findings from the inspection:
 
 - The folder is a Git repository (branch `main`), pushed to the public GitHub repository `Coolstrok/ai-customer-support-workspace` (D-9).
-- Tests: 119 in total, all green: unit and context-runner tests, `@WebMvcTest` slices, and Testcontainers integration tests through the real security chain (MockMvc), plus one real-server test. Authentication, authorization and user management (Phase 3) are implemented. There are no ticket, knowledge or AI features and no frontend yet.
+- Tests: 209 in total, all green (`./mvnw verify`): unit and context-runner tests, `@WebMvcTest` slices, and Testcontainers integration tests through the real security chain (MockMvc), plus one real-server test. Authentication, authorization and user management (Phase 3) and customers, tickets, assignment and demo data (Phase 4) are implemented. There are no knowledge or AI features and no frontend yet.
 - Local toolchain: OpenJDK 21.0.13, Maven 3.10.0 (the project uses the Maven wrapper), Node 26.13.0, npm 11.20.0, Git 2.50.1, Docker 29.10.1 with Compose 5.8.1, running on Colima 0.10.3 (D-5).
 - **Not installed:** `psql` (use `docker compose exec db psql -U workspace workspace`), Gradle (not needed). The GitHub CLI (`gh`) was installed on 2026-12-06.
 

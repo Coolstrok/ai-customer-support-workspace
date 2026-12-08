@@ -195,7 +195,7 @@ Indexes: `(entity_type, entity_id)`, `(actor_user_id)`, `(created_at DESC)`. The
 | V5__knowledge.sql | knowledge_documents, document_chunks, HNSW index |
 | V6__ai_drafts.sql | ai_drafts, draft_citations, FK ticket_messages.draft_id |
 
-Demo seed data (customers, tickets, sample KB documents) is loaded by an idempotent `local`/`demo`-profile `CommandLineRunner`, not by Flyway. That keeps production migrations free of demo data.
+Demo seed data is loaded by `demo/DemoDataSeeder`, an idempotent `ApplicationRunner` switched on by `app.demo.enabled` (`DEMO_DATA_ENABLED`; on by default in the `local` profile), not by Flyway. That keeps production migrations free of demo data. It creates 2 agents, 10 customers with `@example.com` addresses and 20 tickets covering every status. Tickets reach their status through the domain state machine, so `resolved_at` and `escalation_reason` are consistent, and they carry `classification_prompt_version = 'demo-seed'`. It runs after the admin seeder and does nothing if the marker agent `alex.agent@demo.local` already exists. Sample KB documents will be added in Phase 5.
 
 ## 4. Storage budget (Neon Free: 1 GB per project)
 
