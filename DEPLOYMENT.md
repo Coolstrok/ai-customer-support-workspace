@@ -43,19 +43,19 @@ GitHub ──► GitHub Actions CI (build + test) ──► Render/Vercel auto-d
 | `JWT_SECRET` | backend | Secret. Generate with `openssl rand -base64 32`. Startup fails if it is unset, not base64, or shorter than 32 bytes. The `local` and `test` profiles have non-secret dev defaults |
 | `JWT_EXPIRATION_MINUTES` | backend | `60` (default). Must be 1–1440 |
 | `CORS_ALLOWED_ORIGINS` | backend | `https://<app>.vercel.app,http://localhost:5173`. Exact origins only: no trailing slash, path or wildcard. Startup fails otherwise. The `local` profile defaults to `http://localhost:5173` |
-| `AI_PROVIDER_API_KEY` (e.g. `GOOGLE_API_KEY`) | backend | secret |
+| `AI_PROVIDER_API_KEY` | backend | Secret: the Gemini API key (D-1). **Required in every profile** (local too); startup fails with `AI_PROVIDER_API_KEY is not set` otherwise. Only the `test` profile runs without it, using a fake embedding model |
 | `AI_CHAT_MODEL` | backend | Gemini chat model ID, chosen at Phase 6 |
 | `AI_EMBEDDING_MODEL` | backend | `gemini-embedding-001` |
-| `AI_EMBEDDING_DIMENSIONS` | backend | `768` (must match the migration) |
+| `AI_EMBEDDING_DIMENSIONS` | backend | `768` (default). Any other value stops startup, because `document_chunks.embedding` is `vector(768)` |
 | `RAG_TOP_K` / `RAG_MIN_SIMILARITY` | backend | `5` / calibrated by evaluation |
-| `UPLOAD_MAX_SIZE_MB` | backend | `10` |
+| `UPLOAD_MAX_SIZE_MB` | backend | `10` (default). Sets both the multipart limit (413 before the file is read) and the upload validator's limit |
 | `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` | backend | Optional. Creates the first admin at startup only when no admin exists; harmless to leave set. Set both or neither; the password must be 12 characters to 72 bytes, or startup fails. Secret. The `local` profile seeds `admin@demo.local` / `local-admin-password` |
 | `DEMO_DATA_ENABLED` | backend | `true` for the demo deployment: creates 2 demo agents, 10 customers (`@example.com`) and 20 tickets once (skipped if `alex.agent@demo.local` exists). Default `false`; the `local` profile defaults it to `true` |
 | `DEMO_AGENT_PASSWORD` | backend | Required when `DEMO_DATA_ENABLED=true` (12 characters to 72 bytes, or startup fails). Login password of both demo agents (`alex.agent@demo.local`, `sam.support@demo.local`). Secret. The `local` profile uses `local-agent-password` |
 | `JAVA_TOOL_OPTIONS` | backend (Render) | JVM memory flags (see §2). The Dockerfile already sets `-XX:MaxRAMPercentage=75 -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:+ExitOnOutOfMemoryError`; set it on Render only to change them |
 | `VITE_API_BASE_URL` | frontend (build time) | `https://<service>.onrender.com` |
 
-Typed settings (`app.jwt.*`, `app.cors.*`; `config/*Properties`) are checked at startup. A missing or malformed value stops the app, and the error names the variable, e.g. `JWT_SECRET is not set`. The `prod` profile also sets `server.forward-headers-strategy=native` (real client IP behind Render's proxy) and a Hikari pool of 5 connections.
+Typed settings (`app.jwt.*`, `app.cors.*`, `app.ai.*`, `app.knowledge.*`; `config/*Properties`) are checked at startup. A missing or malformed value stops the app, and the error names the variable, e.g. `JWT_SECRET is not set`. The `prod` profile also sets `server.forward-headers-strategy=native` (real client IP behind Render's proxy) and a Hikari pool of 5 connections.
 
 `.env.example` (with no real values) is committed. `.env` is gitignored. Production values live only in the Render, Vercel and GitHub secret stores.
 
@@ -65,12 +65,13 @@ The backend requires JDK 21 and Docker Compose. On a machine using Colima, start
 
 ```bash
 docker compose up -d --wait   # Postgres 17 + pgvector on 127.0.0.1:5432
+set -a; . ./.env; set +a      # exports AI_PROVIDER_API_KEY (and any DB overrides) without printing them
 cd backend && ./mvnw spring-boot:run -Dspring-boot.run.profiles=local
 ```
 
 The local profile uses the Compose defaults. If you copy `.env.example` to `.env` and customize the local database settings, Compose reads `.env` automatically. Export the same settings in the shell before running Maven so the backend uses them too.
 
-On first start the `local` profile seeds the admin `admin@demo.local` with password `local-admin-password` (local only; the server binds to 127.0.0.1). Flyway creates the `vector` extension on startup. From another terminal, check `curl http://127.0.0.1:8080/actuator/health`. Stop the backend with Ctrl+C and run `docker compose stop` from the project root to stop PostgreSQL while keeping its data.
+On first start the `local` profile seeds the admin `admin@demo.local` with password `local-admin-password` and the demo data (local only; the server binds to 127.0.0.1). To fill the knowledge base, upload the files in `docs/sample-kb/` as the admin; each one uses a few Gemini embedding requests from the free quota. Flyway creates the `vector` extension on startup. From another terminal, check `curl http://127.0.0.1:8080/actuator/health`. Stop the backend with Ctrl+C and run `docker compose stop` from the project root to stop PostgreSQL while keeping its data.
 
 ### Running the backend tests
 

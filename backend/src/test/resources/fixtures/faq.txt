@@ -1,0 +1,6 @@
+Frequently asked questions
+
+
+
+Q:	How do I reset my password?
+A:  Use the "Forgot password" link on the sign-in page.

@@ -28,6 +28,14 @@ app:
   demo:
     enabled: ${DEMO_DATA_ENABLED:false}
     agent-password: ${DEMO_AGENT_PASSWORD:}
+  # AI provider (D-1: Gemini). The key has no default; startup stops with a clear message if it is missing.
+  ai:
+    api-key: ${AI_PROVIDER_API_KEY:}
+    embedding:
+      model: ${AI_EMBEDDING_MODEL:gemini-embedding-001}
+      dimensions: ${AI_EMBEDDING_DIMENSIONS:768}
+  knowledge:
+    max-file-size: ${UPLOAD_MAX_SIZE_MB:10}MB
 
 management:
   endpoints:

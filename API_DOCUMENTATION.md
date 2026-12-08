@@ -1,6 +1,6 @@
 # API Documentation — AI Customer-Support Workspace
 
-> Status: **partly implemented.** Endpoints marked ✅ are implemented and covered by integration tests (auth, users, customers, tickets); the rest are the planned contract. An OpenAPI/Swagger UI (springdoc) may be added in Phase 11 if it is compatible with Spring Boot 4.
+> Status: **partly implemented.** Endpoints marked ✅ are implemented and covered by integration tests (auth, users, customers, tickets, knowledge base); the rest are the planned contract. An OpenAPI/Swagger UI (springdoc) may be added in Phase 11 if it is compatible with Spring Boot 4.
 
 ## Conventions
 
@@ -189,15 +189,33 @@ Status changes, assignments and escalations are written to the audit log with th
 
 ## Knowledge base
 
+Everyone signed in can read documents and chunks; only admins upload, reprocess and delete (FR-KB-4).
+
+**Upload pipeline.** In the request: validate (size, extension allowlist, content check: `%PDF-` for PDF, strict UTF-8 without NUL bytes for TXT/MD; the client's `Content-Type` is ignored), check the SHA-256 for duplicates, extract the text (PDF page by page), normalize it and split it into chunks of about 500 tokens with about 50 tokens of overlap. A chunk never spans two PDF pages. The document and its chunks are stored, and the response is **202** with status `UPLOADED`. In the background, the chunks are embedded in batches of 50 (Gemini, 768 dimensions, retry with backoff on 429/5xx), and the document becomes `READY`, or `FAILED` with an `errorMessage`. Poll `GET /knowledge/documents/{id}` for the result. The original file is not stored (D-2).
+
 | Method | Path | Roles | Description |
 |---|---|---|---|
-| POST | `/knowledge/documents` | A | multipart: `file`, `title` → 202 (status `UPLOADED`). Errors: 413, 415, 409 duplicate |
-| GET | `/knowledge/documents?status&q&page&size` | A, S | List |
-| GET | `/knowledge/documents/{id}` | A, S | Detail (status, chunk count, error) |
-| GET | `/knowledge/documents/{id}/chunks?page&size` | A, S | Inspect chunks (text only, no vectors) |
-| POST | `/knowledge/documents/{id}/reprocess` | A | Re-run ingestion for a FAILED document |
-| DELETE | `/knowledge/documents/{id}` | A | 204. Deletes the chunks too. Citation snapshots remain |
-| POST | `/knowledge/search` | A, S | `{ query, k? }` → `[{ chunkId, documentId, documentTitle, chunkIndex, pageNumber, excerpt, similarity }]` |
+| POST | `/knowledge/documents` ✅ | A | multipart: `file` (PDF, TXT or MD, ≤ 10 MB by default), `title` (1–200 characters) → 202 with `Location` and a `DocumentResponse`. Errors: 400 empty file or invalid title; 409 duplicate (`"This file has already been uploaded"`); **413** larger than the limit; **415** extension not allowed or content does not match it; **422** no extractable text (e.g. a scanned PDF), a damaged or password-protected PDF, or more than 2,000 chunks |
+| GET | `/knowledge/documents?status&q&page&size&sort` ✅ | A, S | List. `q` searches the title. Sort fields: `createdAt` (default, desc), `title`, `status` |
+| GET | `/knowledge/documents/{id}` ✅ | A, S | Detail (status, chunk count, error, embedding model). 404 if unknown |
+| GET | `/knowledge/documents/{id}/chunks?page&size` ✅ | A, S | Chunks in document order, text only, no vectors: `[{ id, chunkIndex, pageNumber, content, tokenCount }]` |
+| POST | `/knowledge/documents/{id}/reprocess` ✅ | A | → 202. Queues a `FAILED` document again (or an `UPLOADED` one that never started). Only chunks still missing a vector are embedded. 409 for `PROCESSING` or `READY` |
+| DELETE | `/knowledge/documents/{id}` ✅ | A | 204. Deletes the chunks too (cascade). Allowed in any status. Citation snapshots remain (Phase 7) |
+| POST | `/knowledge/search` | A, S | `{ query, k? }` → `[{ chunkId, documentId, documentTitle, chunkIndex, pageNumber, excerpt, similarity }]` (Phase 6) |
+
+`DocumentResponse`:
+
+```json
+{
+  "id": 3, "title": "Refund policy", "originalFilename": "refunds-and-billing.md",
+  "contentType": "text/markdown", "sizeBytes": 2441, "status": "READY", "errorMessage": null,
+  "chunkCount": 2, "embeddingModel": "gemini-embedding-001",
+  "uploadedBy": { "id": 1, "fullName": "Administrator" },
+  "createdAt": "2026-12-08T10:15:30Z", "updatedAt": "2026-12-08T10:15:34Z"
+}
+```
+
+Audit actions: `DOCUMENT_UPLOADED`, `DOCUMENT_REPROCESSED` and `DOCUMENT_DELETED` by the admin; `DOCUMENT_READY` and `DOCUMENT_FAILED` by `SYSTEM`.
 
 ## Dashboard
 

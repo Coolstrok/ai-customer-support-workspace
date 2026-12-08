@@ -129,6 +129,32 @@ class ApplicationPropertiesTests {
     }
 
     @Test
+    void aiAndKnowledgeDefaultsMatchTheSchemaAndTheSrs() {
+        withValid().run(context -> {
+            AiProperties ai = context.getBean(AiProperties.class);
+            assertThat(ai.hasApiKey()).isFalse();
+            assertThat(ai.embedding().model()).isEqualTo("gemini-embedding-001");
+            assertThat(ai.embedding().dimensions()).isEqualTo(768);
+            KnowledgeProperties knowledge = context.getBean(KnowledgeProperties.class);
+            assertThat(knowledge.maxFileSize().toMegabytes()).isEqualTo(10);
+            assertThat(knowledge.chunkSizeTokens()).isEqualTo(500);
+            assertThat(knowledge.chunkOverlapTokens()).isEqualTo(50);
+        });
+    }
+
+    @Test
+    void embeddingDimensionsOtherThanTheColumnSizeStopStartup() {
+        withValid("app.ai.embedding.dimensions=3072").run(context -> assertThat(context).hasFailed()
+                .getFailure().rootCause().hasMessageContaining("AI_EMBEDDING_DIMENSIONS must be 768"));
+    }
+
+    @Test
+    void overlapMustBeSmallerThanTheChunk() {
+        withValid("app.knowledge.chunk-size-tokens=100", "app.knowledge.chunk-overlap-tokens=100")
+                .run(context -> assertThat(context).hasFailed());
+    }
+
+    @Test
     void originWithPortIsAllowed() {
         withValid("app.cors.allowed-origins=http://127.0.0.1:5173").run(context -> assertThat(context).hasNotFailed());
     }

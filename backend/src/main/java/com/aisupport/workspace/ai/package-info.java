@@ -1,6 +1,5 @@
 /**
- * Provider-facing AI code: ticket classification, retrieval, grounded answer generation, prompt templates and guardrails. Phases 4–6.
- *
- * <p>Planned in ARCHITECTURE.md §2; empty until its phase starts.
+ * Provider-facing AI code. Phase 5: {@link com.aisupport.workspace.ai.EmbeddingService} (retry, dimension check,
+ * per-purpose options) and the Gemini wiring. Phase 6 adds classification, retrieval and grounded generation.
  */
 package com.aisupport.workspace.ai;

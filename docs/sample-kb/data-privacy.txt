@@ -1,0 +1,25 @@
+DATA PRIVACY AND STORAGE
+
+Where data is stored
+
+Customer data is stored in data centres in the European Union (Frankfurt, with backups in Dublin). Data is not moved outside the EU, except for the services listed in the subprocessor list. Each subprocessor is covered by standard contractual clauses.
+
+Data processing agreement (DPA)
+
+Our standard data processing terms are part of the terms of service and apply to every plan automatically. Business customers can request a signed, custom DPA. Forward such requests to the legal team: agents must not sign, edit or promise changes to a DPA. Answer legal questions only with the published information in this document, and escalate anything else to legal.
+
+Retention
+
+Active workspace data is kept for as long as the subscription is active, within the data history of the plan. After cancellation, data is kept for 30 days so the customer can reactivate the account, and is then deleted. Backups are overwritten within a further 35 days. Invoices are kept for 10 years because tax law requires it.
+
+Deleting data
+
+The workspace owner can delete the workspace under Settings, Workspace, Delete workspace. Individual users can ask for their personal data to be deleted. Confirm the request from the email address on the account, then forward it to the privacy team, which completes it within 30 days.
+
+Data access requests
+
+Customers can request a copy of their personal data. The privacy team provides it within 30 days, in a machine-readable format (JSON or CSV).
+
+Security incidents
+
+If a customer reports suspected unauthorized access to their data, treat it as a security incident. Do not investigate it yourself: escalate it to the security team at once (see the escalation guidelines).

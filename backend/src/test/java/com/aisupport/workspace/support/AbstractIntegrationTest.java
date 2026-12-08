@@ -14,7 +14,7 @@ import org.springframework.test.context.ActiveProfiles;
  */
 @SpringBootTest  // default MOCK web environment, so the security filter chain is part of the context
 @AutoConfigureMockMvc
-@Import({PostgresTestcontainersConfiguration.class, TestUsers.class})
+@Import({PostgresTestcontainersConfiguration.class, TestUsers.class, FakeAiConfiguration.class})
 @ActiveProfiles("test")
 public abstract class AbstractIntegrationTest {
 }

@@ -66,6 +66,21 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
         return problem(HttpStatus.CONFLICT, "Conflict", ex.getMessage());
     }
 
+    @ExceptionHandler(PayloadTooLargeException.class)
+    ProblemDetail handlePayloadTooLarge(PayloadTooLargeException ex) {
+        return problem(HttpStatus.CONTENT_TOO_LARGE, "Payload too large", ex.getMessage());
+    }
+
+    @ExceptionHandler(UnsupportedFileTypeException.class)
+    ProblemDetail handleUnsupportedFileType(UnsupportedFileTypeException ex) {
+        return problem(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Unsupported file type", ex.getMessage());
+    }
+
+    @ExceptionHandler(UnprocessableContentException.class)
+    ProblemDetail handleUnprocessable(UnprocessableContentException ex) {
+        return problem(HttpStatus.UNPROCESSABLE_CONTENT, "Unprocessable content", ex.getMessage());
+    }
+
     @ExceptionHandler(InvalidStateTransitionException.class)
     ProblemDetail handleInvalidStateTransition(InvalidStateTransitionException ex) {
         return problem(HttpStatus.CONFLICT, "Invalid state transition", ex.getMessage());

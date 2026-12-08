@@ -1,6 +1,5 @@
 /**
- * Knowledge base: document upload and validation, the ingestion pipeline (parse, chunk, embed), the chunk store and semantic search. Phase 5.
- *
- * <p>Planned in ARCHITECTURE.md §2; empty until its phase starts.
+ * Knowledge base (FR-KB-1..4): upload validation, text extraction, chunking, the chunk store with pgvector, and
+ * the async embedding worker. See ARCHITECTURE.md §7.3.
  */
 package com.aisupport.workspace.knowledge;

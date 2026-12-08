@@ -1,6 +1,6 @@
 # Architecture — AI Customer-Support Workspace
 
-> Status: **backend foundation in progress.** The Maven scaffold, local PostgreSQL service, and Flyway vector extension migration are implemented. Decisions D-1 to D-9 were approved on 2026-12-05 (§12). See TASKS.md for verified progress.
+> Status: **backend in progress.** Auth, users, customers, tickets and the knowledge base (Phases 2–5) are implemented and tested; AI classification and RAG (Phase 6) are next. Decisions D-1 to D-9 were approved on 2026-12-05 (§12). See TASKS.md for verified progress.
 > Last updated: 2026-12-08 (Phase 3: authentication, authorization, rate limiting, audit, user management)
 
 ---
@@ -26,8 +26,11 @@ AI Customer Support Workspace/
 │       │   │   ├── error/               # ApiExceptionHandler (RFC 9457 ProblemDetail) + domain exceptions (§4 Errors)
 │       │   │   └── paging/              # PageResponse<T>, SortAllowlist (sort allowlist, size cap, id tiebreaker)
 │       │   ├── config/                  # ClockConfig (injectable UTC Clock), JpaAuditingConfig (UTC Instant timestamps); JwtProperties, CorsProperties, SeedProperties,
-│       │   │                            # DemoProperties (typed app.jwt/app.cors/app.seed/app.demo, validated at startup) registered by ApplicationPropertiesConfig
-│       │   ├── knowledge/, ai/, draft/, dashboard/   # package-info.java only: planned packages (§2), empty until their phase
+│       │   │                            # DemoProperties, AiProperties, KnowledgeProperties
+│       │   │                            # (typed app.*, validated at startup); AsyncConfig (ingestion executor) registered by ApplicationPropertiesConfig
+│       │   ├── ai/                      # EmbeddingService (retry, dimension check), EmbeddingRequestOptions, AiErrors,
+│       │   │                            # GeminiEmbeddingConfig (API-key mode, task types)
+│       │   ├── draft/, dashboard/       # package-info.java only: planned packages (§2), empty until their phase
 │       │   ├── user/                    # User, UserRole, UserRepository; UserController + UserService (admin user
 │       │   │                            # management, self-protection rules, audited); DTOs: UserResponse (no passwordHash),
 │       │   │                            # Create/UpdateUserRequest, UpdateUserStatusRequest, AgentSummary;
@@ -37,6 +40,10 @@ AI Customer Support Workspace/
 │       │   │                            # (immutable), enums, repositories; TicketAccessPolicy + TicketSpecifications (D-3 scoping
 │       │   │                            # in SQL), AssigneeFilter, TicketService, TicketController, DTOs; AssignmentService
 │       │   │                            # (fewest open tickets, round-robin ties; called from Phase 6 task 6.3), AgentLoad
+│       │   ├── knowledge/               # KnowledgeDocument (+status methods), DocumentStatus/DocumentType, repository;
+│       │   │                            # UploadValidator + FileNames, TextExtractor + TextNormalizer, Chunker, ChunkStore
+│       │   │                            # (JdbcTemplate + pgvector), KnowledgeDocumentService/Controller, DocumentIngestionService
+│       │   │                            # (async worker, restart recovery), KnowledgeConfig (multipart limits)
 │       │   ├── demo/                    # DemoDataSeeder: 2 agents, 10 customers, 20 tickets when app.demo.enabled (idempotent)
 │       │   ├── audit/                   # AuditLog (immutable, jsonb details), ActorType, AuditAction, AuditService, append-only AuditLogRepository
 │       │   ├── auth/                    # AuthController (POST /login, GET /me), AuthService, LoginRequest/LoginResponse
@@ -52,7 +59,8 @@ AI Customer Support Workspace/
 │       │   └── db/migration/            # V1 vector extension, V2 users, V3 customers/tickets/ticket_messages, V4 audit_logs
 │       ├── test/resources/application-test.yml   # "test" profile values for app.jwt/app.cors (not secrets)
 │       └── test/java/com/aisupport/workspace/
-│           ├── support/                 # AbstractIntegrationTest (+MockMvc), PostgresTestcontainersConfiguration, TestUsers
+│           ├── support/                 # AbstractIntegrationTest (+MockMvc), PostgresTestcontainersConfiguration, TestUsers,
+│           │                            # FakeEmbeddingModel (deterministic word-hash vectors, scripted failures)
 │           ├── auth/AuthIntegrationTests.java    # Login, /me, revocation, audit rows, rate limit, health details, CORS
 │           ├── auth/ForwardedClientIpTests.java  # Real server: X-Forwarded-For IP is rate-limited and audited
 │           ├── user/AdminSeederTests.java        # Seeding is idempotent and never takes over an existing account
@@ -60,6 +68,10 @@ AI Customer Support Workspace/
 │           ├── ticket/                  # TicketStatusTests + TicketTests + TicketAccessPolicyTests + AssignmentServiceTests (unit);
 │           │                            # TicketIntegrationTests (API, scoping, state rules, locking, audit),
 │           │                            # AssignmentIntegrationTests (load query, auto-assign)
+│           ├── knowledge/               # UploadValidatorTests, TextExtractorTests, ChunkerTests (unit, PdfFixtures builds PDFs);
+│           │                            # ChunkStoreTests (real pgvector), KnowledgeIntegrationTests (API, async worker, failure
+│           │                            # + resume, restart recovery)
+│           ├── ai/                      # EmbeddingServiceTests (retry/backoff, checks), GeminiEmbeddingConfigTests
 │           ├── demo/DemoDataSeederTests.java     # Demo data: counts, every status, consistency, idempotent, off by default
 │           ├── user/UserManagementIntegrationTests.java   # Users API: 403 for agents, rules, revocation, audit
 │           ├── security/JwtServiceTests.java     # Claims, expiry, tampering, foreign key, alg none
@@ -279,23 +291,27 @@ The UI polls the ticket while `classificationStatus = PENDING`.
 
 **Concurrent edits during classification.** An agent may change the ticket (status, assignment, override) while classification is running, and both writes bump the ticket's `version`. The classification step therefore re-reads the ticket in a fresh transaction and retries up to 3 times on `OptimisticLockException`. When applying the result it never undoes the agent's work: if `classification_status` is already `OVERRIDDEN`, only the `ai_*` fields are stored (for evaluation) and `category`/`priority` stay as the agent set them; auto-assignment runs only if the ticket is still unassigned. If all retries fail, classification is marked `FAILED` and can be re-run.
 
-### 7.3 RAG ingestion pipeline
+### 7.3 RAG ingestion pipeline ✅
 
 ```mermaid
 flowchart LR
-    UP[Upload multipart<br/>ADMIN] --> V[Validate: size ≤10MB,<br/>ext + magic bytes,<br/>SHA-256 dedupe]
-    V --> S[(documents row<br/>status=UPLOADED)]
-    S -->|AFTER_COMMIT async| X[Extract text<br/>PDF: Spring AI PDF reader<br/>TXT/MD: UTF-8]
+    UP[Upload multipart<br/>ADMIN] --> V[Validate: size ≤10MB,<br/>ext + content check,<br/>SHA-256 dedupe]
+    V --> X[Extract text<br/>PDF: Spring AI PDF reader, per page<br/>TXT/MD: strict UTF-8]
     X --> N[Normalize whitespace,<br/>strip control chars]
-    N --> C[Chunk: TokenTextSplitter<br/>~500 tokens, ~50 overlap]
-    C --> E[Embed in batches<br/>EmbeddingModel, 768 dims,<br/>retry + backoff]
-    E --> W[(document_chunks<br/>+ vector, HNSW cosine)]
-    W --> R[status=READY<br/>chunk_count set]
-    X -.error.-> F[status=FAILED<br/>error_message]
-    E -.error.-> F
+    N --> C[Chunk: TokenTextSplitter<br/>~500 tokens + ~50 overlap,<br/>never across pages]
+    C --> S[(document row UPLOADED<br/>+ chunks, embedding NULL)<br/>one transaction → 202]
+    S -->|AFTER_COMMIT, async,<br/>1 worker thread| E[Embed in batches of 50<br/>EmbeddingService: 768 dims,<br/>retry + backoff on 429/5xx]
+    E --> W[(save each batch's vectors<br/>HNSW cosine index)]
+    W --> R[status=READY]
+    X -.no text / damaged.-> U[422 to the admin]
+    E -.error.-> F[status=FAILED + safe message<br/>reprocess resumes]
 ```
 
-- The uploaded bytes are held in memory or a temporary file only until extraction finishes. They are not persisted (decision D-2).
+- **Extraction and chunking run during the upload request; only embedding is asynchronous.** The original design extracted text in the background. That had a gap: the uploaded file is not stored (D-2), so a FAILED document could never be reprocessed. Storing the chunks first (with an empty `embedding`) fixes it, and it has three further benefits. An unusable file (a scanned or damaged PDF) gets an immediate 422 instead of a FAILED status later. Nothing is lost if the instance restarts, because the waiting work is in the database, not in memory. And a reprocess after a rate-limit failure only embeds the chunks that are still missing. The file is still never stored, only its text.
+- Validation, extraction and chunking happen **before** the transaction opens, so parsing a large PDF never holds a database connection.
+- **One worker thread** (`ingestionExecutor`, queue of 100): the free embedding quota is per minute, so parallel documents would only reach the rate limit sooner. If the queue is full, the document stays `UPLOADED` and is picked up by a reprocess or the next startup.
+- **Restart recovery:** at startup, documents left `PROCESSING` go back to `UPLOADED`, and every `UPLOADED` document is queued. Render's free tier restarts instances, so this is a real case. A document is claimed under a row lock (`UPLOADED → PROCESSING`), so it is never processed twice.
+- **`EmbeddingService`** (in `ai/`) is the only code that calls the `EmbeddingModel`. It retries 429, 5xx and network errors up to 4 times, waiting 2 s, then 6 s, then 18 s (capped at 30 s). Spring AI's own retry does not recognize the Gemini SDK's `ApiException`, so a rate limit would otherwise not be retried. Other errors (bad key, unknown model) fail at once. Every vector must have 768 finite numbers. Error messages are our own wording with the HTTP status, never the provider's text. Chunks are embedded as `RETRIEVAL_DOCUMENT` and queries as `RETRIEVAL_QUERY` (Gemini task types).
 - Chunks keep `chunk_index` and, for PDFs, the `page_number`, so citations are precise.
 - **Why our own `document_chunks` table rather than Spring AI's `PgVectorStore`?** A real foreign key to `knowledge_documents` gives cascading deletes and integrity, citations join cleanly, and the SQL is explicit and easy to test. Spring AI is still used for the parts that matter: `EmbeddingModel`, document readers, `TokenTextSplitter`, `ChatClient` and structured output. The repository hides the choice behind a `ChunkStore` interface, so moving to `PgVectorStore` later stays possible (decision D-6).
 

@@ -10,12 +10,13 @@ import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.MigrationInfo;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Verifies that migrations V1–V4 apply to a fresh database and that the resulting schema matches DATABASE.md.
+ * Verifies that migrations V1–V5 apply to a fresh database and that the resulting schema matches DATABASE.md.
  * Each test runs in a transaction that is rolled back, so tests don't see each other's rows.
  */
 @Transactional
@@ -36,7 +37,7 @@ class SchemaMigrationTests extends AbstractIntegrationTest {
                 .map(MigrationInfo::getVersion)
                 .map(Object::toString)
                 .toList();
-        assertThat(applied).containsExactly("1", "2", "3", "4");
+        assertThat(applied).containsExactly("1", "2", "3", "4", "5");
     }
 
     @Test
@@ -103,6 +104,29 @@ class SchemaMigrationTests extends AbstractIntegrationTest {
                     "entity_id bigint NULL",
                     "details jsonb NULL",
                     "ip_address varchar(45) NULL",
+                    "created_at timestamptz NOT NULL"),
+            "knowledge_documents", List.of(
+                    "id bigint NOT NULL",
+                    "title varchar(200) NOT NULL",
+                    "original_filename varchar(255) NOT NULL",
+                    "content_type varchar(100) NOT NULL",
+                    "size_bytes bigint NOT NULL",
+                    "checksum_sha256 char(64) NOT NULL",
+                    "status varchar(20) NOT NULL",
+                    "error_message varchar(1000) NULL",
+                    "chunk_count integer NOT NULL",
+                    "embedding_model varchar(100) NULL",
+                    "uploaded_by_id bigint NOT NULL",
+                    "created_at timestamptz NOT NULL",
+                    "updated_at timestamptz NOT NULL"),
+            "document_chunks", List.of(
+                    "id bigint NOT NULL",
+                    "document_id bigint NOT NULL",
+                    "chunk_index integer NOT NULL",
+                    "page_number integer NULL",
+                    "content text NOT NULL",
+                    "token_count integer NOT NULL",
+                    "embedding vector(768) NULL",
                     "created_at timestamptz NOT NULL"));
 
     @Test
@@ -120,7 +144,15 @@ class SchemaMigrationTests extends AbstractIntegrationTest {
                 "ix_customers_name_lower", "ix_customers_company_lower",
                 "ix_tickets_status", "ix_tickets_assignee_status", "ix_tickets_customer", "ix_tickets_created_at",
                 "ix_ticket_messages_ticket_created",
-                "ix_audit_logs_entity", "ix_audit_logs_actor", "ix_audit_logs_created_at");
+                "ix_audit_logs_entity", "ix_audit_logs_actor", "ix_audit_logs_created_at",
+                "uq_knowledge_documents_checksum", "ix_knowledge_documents_created_at",
+                "uq_document_chunks_document_index", "ix_document_chunks_embedding");
+    }
+
+    @Test
+    void chunkEmbeddingsHaveAnHnswCosineIndex() {
+        assertThat(jdbc.queryForObject("SELECT indexdef FROM pg_indexes WHERE indexname = 'ix_document_chunks_embedding'",
+                String.class)).contains("USING hnsw (embedding vector_cosine_ops)");
     }
 
     private List<String> columnsOf(String table) {
@@ -128,6 +160,9 @@ class SchemaMigrationTests extends AbstractIntegrationTest {
                 SELECT column_name,
                        CASE data_type
                            WHEN 'character varying' THEN 'varchar(' || character_maximum_length || ')'
+                           WHEN 'character' THEN 'char(' || character_maximum_length || ')'
+                           WHEN 'USER-DEFINED' THEN (SELECT format_type(a.atttypid, a.atttypmod) FROM pg_attribute a
+                               WHERE a.attrelid = ('public.' || table_name)::regclass AND a.attname = column_name)
                            WHEN 'numeric' THEN 'numeric(' || numeric_precision || ',' || numeric_scale || ')'
                            WHEN 'timestamp with time zone' THEN 'timestamptz'
                            ELSE data_type
@@ -283,5 +318,55 @@ class SchemaMigrationTests extends AbstractIntegrationTest {
                 INSERT INTO tickets (customer_id, subject, created_by_id)
                 VALUES (?, 'Charged twice', ?) RETURNING id
                 """, Long.class, customerId, createdById);
+    }
+
+    // ---------------------------------------------------------------- knowledge base
+
+    private long insertDocument(String checksum) {
+        long userId = jdbc.queryForObject("INSERT INTO users (email, password_hash, full_name, role) "
+                + "VALUES ('kb-' || gen_random_uuid() || '@test.local', 'x', 'Admin', 'ADMIN') RETURNING id", Long.class);
+        return jdbc.queryForObject("INSERT INTO knowledge_documents (title, original_filename, content_type, size_bytes, "
+                + "checksum_sha256, uploaded_by_id) VALUES ('Refunds', 'refunds.md', 'text/markdown', 10, ?, ?) "
+                + "RETURNING id", Long.class, checksum, userId);
+    }
+
+    @Test
+    void newDocumentIsUploadedWithNoChunks() {
+        long id = insertDocument("a".repeat(64));
+
+        assertThat(jdbc.queryForMap("SELECT status, chunk_count FROM knowledge_documents WHERE id = ?", id))
+                .containsEntry("status", "UPLOADED").containsEntry("chunk_count", 0);
+    }
+
+    @Test
+    void rejectsDuplicateChecksum() {
+        insertDocument("b".repeat(64));
+
+        assertThatThrownBy(() -> insertDocument("b".repeat(64))).isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void rejectsChecksumThatIsNotLowercaseHex() {
+        assertThatThrownBy(() -> insertDocument("B".repeat(64))).isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void rejectsVectorsOfTheWrongSize() {
+        long id = insertDocument("c".repeat(64));
+
+        assertThatThrownBy(() -> jdbc.update("INSERT INTO document_chunks (document_id, chunk_index, content, "
+                + "token_count, embedding) VALUES (?, 0, 'x', 1, '[1,2,3]')", id))
+                .isInstanceOf(DataAccessException.class).hasMessageContaining("expected 768 dimensions");
+    }
+
+    @Test
+    void deletingADocumentDeletesItsChunks() {
+        long id = insertDocument("d".repeat(64));
+        jdbc.update("INSERT INTO document_chunks (document_id, chunk_index, content, token_count) VALUES (?, 0, 'x', 1)", id);
+
+        jdbc.update("DELETE FROM knowledge_documents WHERE id = ?", id);
+
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM document_chunks WHERE document_id = ?", Integer.class, id))
+                .isZero();
     }
 }

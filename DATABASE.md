@@ -87,37 +87,44 @@ Indexes: `(status)`, `(assigned_to_id, status)`, `(customer_id)`, `(created_at D
 
 Index: `(ticket_id, created_at)`.
 
-### knowledge_documents
+### knowledge_documents ✅ (V5)
+
+The uploaded file itself is never stored (decision D-2). Its text is extracted and chunked during the upload request, and only the chunks are kept.
+
 | Column | Type | Constraints |
 |---|---|---|
 | id | BIGINT | PK |
 | title | VARCHAR(200) | NOT NULL |
-| original_filename | VARCHAR(255) | NOT NULL (sanitized) |
-| content_type | VARCHAR(100) | NOT NULL (detected from content) |
-| size_bytes | BIGINT | NOT NULL |
-| checksum_sha256 | CHAR(64) | NOT NULL, UNIQUE |
-| status | VARCHAR(20) | NOT NULL, CHECK (UPLOADED, PROCESSING, READY, FAILED) |
-| error_message | VARCHAR(1000) | NULL |
-| chunk_count | INT | NOT NULL DEFAULT 0 |
+| original_filename | VARCHAR(255) | NOT NULL (sanitized: last path segment, safe characters only) |
+| content_type | VARCHAR(100) | NOT NULL (`application/pdf`, `text/plain` or `text/markdown`, detected from the content) |
+| size_bytes | BIGINT | NOT NULL, CHECK > 0 |
+| checksum_sha256 | CHAR(64) | NOT NULL, UNIQUE (`uq_knowledge_documents_checksum`), CHECK lowercase hex |
+| status | VARCHAR(20) | NOT NULL DEFAULT 'UPLOADED', CHECK (UPLOADED, PROCESSING, READY, FAILED) |
+| error_message | VARCHAR(1000) | NULL. Written by our code (e.g. "…rate limit… (HTTP 429) after 4 attempts"), never the provider's raw text |
+| chunk_count | INT | NOT NULL DEFAULT 0, CHECK ≥ 0. Set at upload, when the chunks are created |
 | embedding_model | VARCHAR(100) | NULL. The model used, needed if re-embedding is ever required |
 | uploaded_by_id | BIGINT | NOT NULL, FK → users |
 | created_at, updated_at | TIMESTAMPTZ | NOT NULL |
 
-### document_chunks
+Index: `ix_knowledge_documents_created_at (created_at DESC)` for the default list order.
+
+### document_chunks ✅ (V5)
 | Column | Type | Constraints |
 |---|---|---|
 | id | BIGINT | PK |
 | document_id | BIGINT | NOT NULL, FK → knowledge_documents ON DELETE CASCADE |
-| chunk_index | INT | NOT NULL. UNIQUE(document_id, chunk_index) |
-| page_number | INT | NULL (PDFs only) |
+| chunk_index | INT | NOT NULL. UNIQUE(document_id, chunk_index) (`uq_document_chunks_document_index`), which also serves lookups by document |
+| page_number | INT | NULL (PDFs only), CHECK > 0. A chunk never spans two pages |
 | content | TEXT | NOT NULL |
-| token_count | INT | NOT NULL |
-| embedding | vector(768) | NOT NULL |
+| token_count | INT | NOT NULL, CHECK > 0 (cl100k estimate) |
+| embedding | vector(768) | **NULL until embedded.** The async step fills it batch by batch, so a reprocess resumes where it stopped. A READY document has a vector on every chunk |
 | created_at | TIMESTAMPTZ | NOT NULL |
 
-Index: `CREATE INDEX ... USING hnsw (embedding vector_cosine_ops);`
+Index: `ix_document_chunks_embedding USING hnsw (embedding vector_cosine_ops)`. Rows with a NULL embedding are not indexed.
 
-Retrieval query (planned):
+The table is accessed with plain SQL (`ChunkStore`, JdbcTemplate), not JPA: vectors are sent in pgvector's text form with a `::vector` cast (decision D-6).
+
+Retrieval query (planned, Phase 6):
 
 ```sql
 SELECT c.id, c.document_id, d.title, c.chunk_index, c.page_number, c.content,
@@ -192,10 +199,10 @@ Indexes: `(entity_type, entity_id)`, `(actor_user_id)`, `(created_at DESC)`. The
 | V2__users.sql ✅ | users |
 | V3__customers_tickets.sql ✅ | customers, tickets, ticket_messages (draft_id FK added in V6) |
 | V4__audit_logs.sql ✅ | audit_logs |
-| V5__knowledge.sql | knowledge_documents, document_chunks, HNSW index |
+| V5__knowledge.sql ✅ | knowledge_documents, document_chunks (nullable `vector(768)`), HNSW cosine index |
 | V6__ai_drafts.sql | ai_drafts, draft_citations, FK ticket_messages.draft_id |
 
-Demo seed data is loaded by `demo/DemoDataSeeder`, an idempotent `ApplicationRunner` switched on by `app.demo.enabled` (`DEMO_DATA_ENABLED`; on by default in the `local` profile), not by Flyway. That keeps production migrations free of demo data. It creates 2 agents, 10 customers with `@example.com` addresses and 20 tickets covering every status. Tickets reach their status through the domain state machine, so `resolved_at` and `escalation_reason` are consistent, and they carry `classification_prompt_version = 'demo-seed'`. It runs after the admin seeder and does nothing if the marker agent `alex.agent@demo.local` already exists. Sample KB documents will be added in Phase 5.
+Demo seed data is loaded by `demo/DemoDataSeeder`, an idempotent `ApplicationRunner` switched on by `app.demo.enabled` (`DEMO_DATA_ENABLED`; on by default in the `local` profile), not by Flyway. That keeps production migrations free of demo data. It creates 2 agents, 10 customers with `@example.com` addresses and 20 tickets covering every status. Tickets reach their status through the domain state machine, so `resolved_at` and `escalation_reason` are consistent, and they carry `classification_prompt_version = 'demo-seed'`. It runs after the admin seeder and does nothing if the marker agent `alex.agent@demo.local` already exists. Sample knowledge-base documents are in `docs/sample-kb/` and are uploaded through the API like any other document, since embedding them needs the AI provider.
 
 ## 4. Storage budget (Neon Free: 1 GB per project)
 

@@ -1,6 +1,25 @@
 # Values for the "test" profile (AbstractIntegrationTest). Not secrets.
 app:
+  ai:
+    embedding:
+      # Retries still happen in tests, without the real waits.
+      initial-backoff: 1ms
+      max-backoff: 1ms
+  knowledge:
+    # Small batches, so a modest test document needs several embedding calls.
+    embedding-batch-size: 10
   jwt:
     secret: dGVzdC1wcm9maWxlLW9ubHktand0LXNlY3JldC1ub3QtZm9yLXByb2R1Y3Rpb24=
   cors:
     allowed-origins: http://localhost:5173
+
+# No real AI provider in tests: the Gemini wiring is off and support/FakeAiConfiguration supplies a deterministic
+# EmbeddingModel. (Spring AI's Gemini connection has no on/off property, so it is excluded by name.)
+spring:
+  ai:
+    model:
+      embedding:
+        text: none
+  autoconfigure:
+    exclude:
+      - org.springframework.ai.model.google.genai.autoconfigure.embedding.GoogleGenAiEmbeddingConnectionAutoConfiguration
