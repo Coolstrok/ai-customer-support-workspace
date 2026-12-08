@@ -21,18 +21,19 @@ AI Customer Support Workspace/
 │   └── src/
 │       ├── main/java/com/aisupport/workspace/
 │       │   ├── WorkspaceApplication.java
-│       │   ├── common/                  # BaseEntity (id, createdAt), UpdatableEntity (+updatedAt), EmailAddresses
+│       │   ├── common/                  # BaseEntity (id, createdAt), UpdatableEntity (+updatedAt), EmailAddresses, ClientIp
 │       │   │   ├── error/               # ApiExceptionHandler (RFC 9457 ProblemDetail) + domain exceptions (§4 Errors)
 │       │   │   └── paging/              # PageResponse<T>, SortAllowlist (sort allowlist, size cap, id tiebreaker)
-│       │   ├── config/                  # ClockConfig (injectable UTC Clock), JpaAuditingConfig (UTC Instant timestamps); JwtProperties + CorsProperties (typed
-│       │   │                            # app.jwt/app.cors, validated at startup) registered by ApplicationPropertiesConfig
+│       │   ├── config/                  # ClockConfig (injectable UTC Clock), JpaAuditingConfig (UTC Instant timestamps); JwtProperties, CorsProperties, SeedProperties
+│       │   │                            # (typed app.jwt/app.cors/app.seed, validated at startup) registered by ApplicationPropertiesConfig
 │       │   ├── knowledge/, ai/, draft/, dashboard/   # package-info.java only: planned packages (§2), empty until their phase
-│       │   ├── user/                    # User, UserRole, UserRepository, UserResponse (DTO without passwordHash)
+│       │   ├── user/                    # User, UserRole, UserRepository, UserResponse (DTO without passwordHash),
+│       │   │                            # AdminSeeder (first admin from SEED_ADMIN_*, idempotent)
 │       │   ├── customer/                # Customer, CustomerRepository
 │       │   ├── ticket/                  # Ticket (+@Version), TicketMessage (immutable), enums, repositories
-│       │   ├── audit/                   # AuditLog (immutable, jsonb details), ActorType, append-only AuditLogRepository
+│       │   ├── audit/                   # AuditLog (immutable, jsonb details), ActorType, AuditAction, AuditService, append-only AuditLogRepository
 │       │   ├── auth/                    # AuthController (POST /login, GET /me), AuthService, LoginRequest/LoginResponse
-│       │   └── security/                # SecurityConfig, JwtService, UserTokenAuthenticationConverter (revocation),
+│       │   └── security/                # SecurityConfig, JwtService, LoginRateLimiter, UserTokenAuthenticationConverter (revocation),
 │       │                                # AuthenticatedUser (principal), ProblemDetailSecurityHandlers (401/403 bodies)
 │       ├── main/resources/
 │       │   ├── application.yml          # ddl-auto=validate, open-in-view off, page size 20 (max 100), only `health` exposed,
@@ -45,8 +46,11 @@ AI Customer Support Workspace/
 │       ├── test/resources/application-test.yml   # "test" profile values for app.jwt/app.cors (not secrets)
 │       └── test/java/com/aisupport/workspace/
 │           ├── support/                 # AbstractIntegrationTest (+MockMvc), PostgresTestcontainersConfiguration, TestUsers
-│           ├── auth/AuthIntegrationTests.java    # Login, /me, revocation, public paths, admin-only health details, CORS
+│           ├── auth/AuthIntegrationTests.java    # Login, /me, revocation, audit rows, rate limit, health details, CORS
+│           ├── auth/ForwardedClientIpTests.java  # Real server: X-Forwarded-For IP is rate-limited and audited
+│           ├── user/AdminSeederTests.java        # Seeding is idempotent and never takes over an existing account
 │           ├── security/JwtServiceTests.java     # Claims, expiry, tampering, foreign key, alg none
+│           ├── security/LoginRateLimiterTests.java   # Per-IP/per-email limits, sliding window, Retry-After, sweep
 │           ├── config/ApplicationPropertiesTests.java   # app.* binding; bad or missing values stop startup
 │           ├── common/error/            # ApiExceptionHandlerTests (@WebMvcTest) + ErrorTestController (test-only endpoints)
 │           ├── common/paging/           # SortAllowlistTests (unit), PagingWebTests (@WebMvcTest, real query strings)
@@ -164,7 +168,12 @@ flowchart LR
   - The list's default sort applies when none is given.
   - `id` is appended as a tiebreaker, so paging is stable.
   - Responses use `PageResponse<T>`, never Spring's `Page` JSON.
-- **Audit:** `AuditService.record(action, entityType, entityId, details)` is called from services. For AI actions it runs in the same transaction as the business change. For login failures it runs in its own transaction.
+- **Audit** (implemented, `audit/AuditService`): services call `record(action, entityType, entityId, details)`.
+  - The actor is the signed-in user, or `SYSTEM` when there is none. `recordAs(...)` takes an explicit actor, used for logins and seeding.
+  - The IP comes from the current request.
+  - Actions are the `AuditAction` enum.
+  - An entry joins the caller's transaction, so it is stored exactly when the change is. Login runs without a transaction, so each login entry, including failures, commits on its own.
+  - Login failures record the real reason for admins (`UNKNOWN_EMAIL`, `BAD_PASSWORD`, `INACTIVE` or `RATE_LIMITED`) and the email, never the password.
 - **Async:** a bounded `ThreadPoolTaskExecutor` (2–4 threads, which suits the 512 MB instance) is used for classification and ingestion. Work starts from `@TransactionalEventListener(phase = AFTER_COMMIT)`, so async code never sees uncommitted rows.
 - **Configuration:** typed `@ConfigurationProperties` classes (`app.jwt.*`, `app.ai.*`, `app.rag.*`, `app.upload.*`, `app.cors.*`).
 
@@ -200,7 +209,11 @@ flowchart LR
 - **Transport:** an `Authorization: Bearer` header rather than cookies. This avoids cross-site cookie and CSRF complexity between the Vercel and Render domains. CSRF is disabled because the API is stateless and uses no cookies.
 - **Role rules:** method-level `@PreAuthorize("hasRole('ADMIN')")` on user, audit and knowledge-write endpoints.
 - **Resource rules:** `TicketAccessPolicy.check(user, ticket)` runs in every ticket, message and draft service method: an admin can access everything, and an agent can access a ticket that is assigned to them or unassigned. Drafts and messages inherit access from their ticket.
-- **Rate limiting:** an in-memory counter limits each IP and email to 5 failed logins per 5 minutes. That is sufficient for a single instance.
+- **Rate limiting** (implemented, `security/LoginRateLimiter`): an in-memory sliding window allows at most 5 failed logins per 5 minutes per IP, and separately per email.
+  - A blocked attempt returns 429 with `Retry-After` and doesn't check the password.
+  - A successful login clears that email's count, but not the IP's.
+  - The map is swept above 10,000 keys, so memory stays bounded.
+  - In-memory is enough for a single instance; a restart clears it.
 - **Client IP behind the proxy:** on Render every request arrives through Render's proxy, so the socket address is the proxy's. The `prod` profile sets `server.forward-headers-strategy=native` (Tomcat `RemoteIpValve`), which takes the client IP from `X-Forwarded-For` while skipping trusted proxy hops. That IP is used by the rate limiter and stored in `audit_logs.ip_address`. `X-Forwarded-For` can be spoofed by a client, so the per-email limit is the real backstop; the per-IP limit is best-effort. Task 10.3 checks on Render that the logged IP is the caller's.
 
 ## 7. Workflows

@@ -49,7 +49,7 @@ GitHub ──► GitHub Actions CI (build + test) ──► Render/Vercel auto-d
 | `AI_EMBEDDING_DIMENSIONS` | backend | `768` (must match the migration) |
 | `RAG_TOP_K` / `RAG_MIN_SIMILARITY` | backend | `5` / calibrated by evaluation |
 | `UPLOAD_MAX_SIZE_MB` | backend | `10` |
-| `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` | backend | Used only when no admin exists. Secret |
+| `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` | backend | Optional. Creates the first admin at startup only when no admin exists; harmless to leave set. Set both or neither; the password must be 12 characters to 72 bytes, or startup fails. Secret. The `local` profile seeds `admin@demo.local` / `local-admin-password` |
 | `DEMO_DATA_ENABLED` | backend | `true` for the demo deployment |
 | `JAVA_TOOL_OPTIONS` | backend (Render) | JVM memory flags (see §2). The Dockerfile already sets `-XX:MaxRAMPercentage=75 -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:+ExitOnOutOfMemoryError`; set it on Render only to change them |
 | `VITE_API_BASE_URL` | frontend (build time) | `https://<service>.onrender.com` |
@@ -69,7 +69,7 @@ cd backend && ./mvnw spring-boot:run -Dspring-boot.run.profiles=local
 
 The local profile uses the Compose defaults. If you copy `.env.example` to `.env` and customize the local database settings, Compose reads `.env` automatically. Export the same settings in the shell before running Maven so the backend uses them too.
 
-Flyway creates the `vector` extension on startup. From another terminal, check `curl http://127.0.0.1:8080/actuator/health`. Stop the backend with Ctrl+C and run `docker compose stop` from the project root to stop PostgreSQL while keeping its data.
+On first start the `local` profile seeds the admin `admin@demo.local` with password `local-admin-password` (local only; the server binds to 127.0.0.1). Flyway creates the `vector` extension on startup. From another terminal, check `curl http://127.0.0.1:8080/actuator/health`. Stop the backend with Ctrl+C and run `docker compose stop` from the project root to stop PostgreSQL while keeping its data.
 
 ### Running the backend tests
 

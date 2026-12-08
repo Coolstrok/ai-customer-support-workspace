@@ -1,7 +1,9 @@
 package com.aisupport.workspace.auth;
 
+import com.aisupport.workspace.common.ClientIp;
 import com.aisupport.workspace.security.AuthenticatedUser;
 import com.aisupport.workspace.user.UserResponse;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -20,10 +22,10 @@ class AuthController {
         this.authService = authService;
     }
 
-    /** Public. 401 with a generic message on any failure. */
+    /** Public. 401 with a generic message on any failure; 429 with Retry-After when rate-limited. */
     @PostMapping("/login")
-    LoginResponse login(@Valid @RequestBody LoginRequest request) {
-        return authService.login(request);
+    LoginResponse login(@Valid @RequestBody LoginRequest request, HttpServletRequest httpRequest) {
+        return authService.login(request, ClientIp.of(httpRequest));
     }
 
     @GetMapping("/me")

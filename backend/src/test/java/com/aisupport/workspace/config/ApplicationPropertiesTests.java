@@ -98,6 +98,27 @@ class ApplicationPropertiesTests {
     }
 
     @Test
+    void seedAdminIsOptionalButMustBeComplete() {
+        withValid().run(context -> assertThat(context.getBean(SeedProperties.class).enabled()).isFalse());
+        withValid("app.seed.admin-email=admin@demo.local", "app.seed.admin-password=long-enough-password")
+                .run(context -> {
+                    SeedProperties seed = context.getBean(SeedProperties.class);
+                    assertThat(seed.enabled()).isTrue();
+                    assertThat(seed.adminFullName()).isEqualTo("Administrator");
+                    assertThat(seed.toString()).doesNotContain("long-enough-password");
+                });
+        withValid("app.seed.admin-email=admin@demo.local").run(context -> assertThat(context).hasFailed()
+                .getFailure().rootCause().hasMessageContaining("must be set together"));
+        withValid("app.seed.admin-email=admin@demo.local", "app.seed.admin-password=short")
+                .run(context -> assertThat(context).hasFailed()
+                        .getFailure().rootCause().hasMessageContaining("at least 12 characters"));
+        withValid("app.seed.admin-email=admin@demo.local", "app.seed.admin-password=" + "x".repeat(73))
+                .run(context -> assertThat(context).hasFailed());
+        withValid("app.seed.admin-email=${SEED_ADMIN_EMAIL:}", "app.seed.admin-password=${SEED_ADMIN_PASSWORD:}")
+                .run(context -> assertThat(context.getBean(SeedProperties.class).enabled()).isFalse());
+    }
+
+    @Test
     void originWithPortIsAllowed() {
         withValid("app.cors.allowed-origins=http://127.0.0.1:5173").run(context -> assertThat(context).hasNotFailed());
     }

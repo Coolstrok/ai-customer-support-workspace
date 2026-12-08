@@ -12,6 +12,6 @@ import org.springframework.context.annotation.Configuration;
  * {@code @ConfigurationPropertiesScan} on the main class), so {@code @WebMvcTest} slices don't need these values.
  */
 @Configuration(proxyBeanMethods = false)
-@EnableConfigurationProperties({JwtProperties.class, CorsProperties.class})
+@EnableConfigurationProperties({JwtProperties.class, CorsProperties.class, SeedProperties.class})
 class ApplicationPropertiesConfig {
 }

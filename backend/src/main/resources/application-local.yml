@@ -13,3 +13,7 @@ app:
     secret: ${JWT_SECRET:bG9jYWwtZGV2ZWxvcG1lbnQtb25seS1qd3Qtc2VjcmV0LW5vdC1mb3ItcHJvZA==}
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173}
+  seed:
+    # Local development only (the server binds to 127.0.0.1). Production has no defaults.
+    admin-email: ${SEED_ADMIN_EMAIL:admin@demo.local}
+    admin-password: ${SEED_ADMIN_PASSWORD:local-admin-password}

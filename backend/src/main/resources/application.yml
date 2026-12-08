@@ -20,6 +20,10 @@ app:
     expiration: ${JWT_EXPIRATION_MINUTES:60}m
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS}
+  # Optional: the first admin, created only when no admin exists. Both unset = no seeding.
+  seed:
+    admin-email: ${SEED_ADMIN_EMAIL:}
+    admin-password: ${SEED_ADMIN_PASSWORD:}
 
 management:
   endpoints:

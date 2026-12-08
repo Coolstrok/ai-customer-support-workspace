@@ -56,7 +56,7 @@
 
 | Method | Path | Roles | Description |
 |---|---|---|---|
-| POST | `/auth/login` ✅ | public | Exchange email and password for a JWT. 400 for blank fields; 401 `"Invalid email or password"` for every failure (unknown email, wrong password, deactivated account) |
+| POST | `/auth/login` ✅ | public | Exchange email and password for a JWT. 400 for blank fields; 401 `"Invalid email or password"` for every failure (unknown email, wrong password, deactivated account); 429 with `Retry-After` (seconds) after 5 failures in 5 min from the same IP or for the same email |
 | GET | `/auth/me` ✅ | A, S | Current user (`UserResponse`) |
 
 Tokens: send `Authorization: Bearer <accessToken>`.
