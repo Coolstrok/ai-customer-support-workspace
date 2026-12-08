@@ -78,13 +78,21 @@ Tokens: send `Authorization: Bearer <accessToken>`.
 
 | Method | Path | Roles | Description |
 |---|---|---|---|
-| GET | `/users?page&size&role&active` | A | List users |
-| POST | `/users` | A | Create user `{ email, fullName, role, password }` → 201 |
-| PATCH | `/users/{id}` | A | Update `{ fullName?, role? }` (a role change revokes the user's tokens) |
-| PATCH | `/users/{id}/status` | A | `{ active: false }`. Admins cannot deactivate themselves (409) |
-| GET | `/users/agents` | A, S | Lightweight list of active agents for assignment dropdowns |
+| GET | `/users?page&size&sort&role&active` ✅ | A | List users (`PageResponse<UserResponse>`). Sort fields: `createdAt` (default, desc), `email`, `fullName`, `role` |
+| GET | `/users/{id}` ✅ | A | One user. 404 if unknown |
+| POST | `/users` ✅ | A | Create user `{ email, fullName, role, password }` → 201 with `Location: /api/v1/users/{id}` |
+| PATCH | `/users/{id}` ✅ | A | Update `{ fullName?, role? }` (at least one). A role change revokes the user's tokens. Admins cannot change their own role (409) |
+| PATCH | `/users/{id}/status` ✅ | A | `{ active: true \| false }`. Deactivating revokes the user's tokens. Admins cannot deactivate themselves (409) |
+| GET | `/users/agents` ✅ | A, S | Active `SUPPORT_AGENT`s for assignment dropdowns, sorted by name: `[{ id, fullName }]` (not paginated) |
 
 `UserResponse`: `{ id, email, fullName, role, active, createdAt }`. It never contains `passwordHash`.
+
+Rules:
+- **Create validation:** `email` must be valid and ≤ 255 characters. It is stored in lower case, and surrounding spaces are rejected. `fullName` is 1–120 characters. `role` is `ADMIN` or `SUPPORT_AGENT`. `password` is 12–72 characters (BCrypt's limit).
+- **Duplicates:** a duplicate email, compared case-insensitively, gives 409 `"A user with this email already exists"`.
+- **Self-protection:** admins cannot change their own role or deactivate themselves (both 409). Together these keep at least one active admin.
+- **Agents:** an agent calling any admin-only endpoint gets 403.
+- **Audit:** every change is audited (`USER_CREATED`, `USER_UPDATED` with from/to values, `USER_ACTIVATED`, `USER_DEACTIVATED`). Passwords are never stored in the audit log.
 
 ## Customers
 

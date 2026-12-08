@@ -1,11 +1,11 @@
 # Architecture — AI Customer-Support Workspace
 
 > Status: **backend foundation in progress.** The Maven scaffold, local PostgreSQL service, and Flyway vector extension migration are implemented. Decisions D-1 to D-9 were approved on 2026-12-05 (§12). See TASKS.md for verified progress.
-> Last updated: 2026-12-06 (error handling and pagination 2.7–2.8; typed properties 2.4; Dockerfile 2.11)
+> Last updated: 2026-12-08 (Phase 3: authentication, authorization, rate limiting, audit, user management)
 
 ---
 
-## 1. Actual repository structure (verified 2026-12-06)
+## 1. Actual repository structure (verified 2026-12-08)
 
 ```
 AI Customer Support Workspace/
@@ -27,7 +27,9 @@ AI Customer Support Workspace/
 │       │   ├── config/                  # ClockConfig (injectable UTC Clock), JpaAuditingConfig (UTC Instant timestamps); JwtProperties, CorsProperties, SeedProperties
 │       │   │                            # (typed app.jwt/app.cors/app.seed, validated at startup) registered by ApplicationPropertiesConfig
 │       │   ├── knowledge/, ai/, draft/, dashboard/   # package-info.java only: planned packages (§2), empty until their phase
-│       │   ├── user/                    # User, UserRole, UserRepository, UserResponse (DTO without passwordHash),
+│       │   ├── user/                    # User, UserRole, UserRepository; UserController + UserService (admin user
+│       │   │                            # management, self-protection rules, audited); DTOs: UserResponse (no passwordHash),
+│       │   │                            # Create/UpdateUserRequest, UpdateUserStatusRequest, AgentSummary;
 │       │   │                            # AdminSeeder (first admin from SEED_ADMIN_*, idempotent)
 │       │   ├── customer/                # Customer, CustomerRepository
 │       │   ├── ticket/                  # Ticket (+@Version), TicketMessage (immutable), enums, repositories
@@ -49,6 +51,7 @@ AI Customer Support Workspace/
 │           ├── auth/AuthIntegrationTests.java    # Login, /me, revocation, audit rows, rate limit, health details, CORS
 │           ├── auth/ForwardedClientIpTests.java  # Real server: X-Forwarded-For IP is rate-limited and audited
 │           ├── user/AdminSeederTests.java        # Seeding is idempotent and never takes over an existing account
+│           ├── user/UserManagementIntegrationTests.java   # Users API: 403 for agents, rules, revocation, audit
 │           ├── security/JwtServiceTests.java     # Claims, expiry, tampering, foreign key, alg none
 │           ├── security/LoginRateLimiterTests.java   # Per-IP/per-email limits, sliding window, Retry-After, sweep
 │           ├── config/ApplicationPropertiesTests.java   # app.* binding; bad or missing values stop startup
@@ -62,7 +65,7 @@ AI Customer Support Workspace/
 Findings from the inspection:
 
 - The folder is a Git repository (branch `main`), pushed to the public GitHub repository `Coolstrok/ai-customer-support-workspace` (D-9).
-- Tests: 62 in total: two Testcontainers integration classes (23), two `@WebMvcTest` classes (19) and two context-runner/unit classes (20). Entities and repositories exist for V1–V4, plus the shared error handling and pagination; there are no services, real controllers or frontend yet.
+- Tests: 119 in total, all green: unit and context-runner tests, `@WebMvcTest` slices, and Testcontainers integration tests through the real security chain (MockMvc), plus one real-server test. Authentication, authorization and user management (Phase 3) are implemented. There are no ticket, knowledge or AI features and no frontend yet.
 - Local toolchain: OpenJDK 21.0.13, Maven 3.10.0 (the project uses the Maven wrapper), Node 26.13.0, npm 11.20.0, Git 2.50.1, Docker 29.10.1 with Compose 5.8.1, running on Colima 0.10.3 (D-5).
 - **Not installed:** `psql` (use `docker compose exec db psql -U workspace workspace`), Gradle (not needed). The GitHub CLI (`gh`) was installed on 2026-12-06.
 
