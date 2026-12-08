@@ -1,6 +1,7 @@
 package com.aisupport.workspace.ticket;
 
 import com.aisupport.workspace.common.UpdatableEntity;
+import com.aisupport.workspace.common.error.InvalidStateTransitionException;
 import com.aisupport.workspace.customer.Customer;
 import com.aisupport.workspace.user.User;
 import jakarta.persistence.Column;
@@ -121,8 +122,32 @@ public class Ticket extends UpdatableEntity {
     }
 
     /** Raw setter. Callers must check the transition first (TicketStatus state machine, task 4.2). */
-    public void setStatus(TicketStatus status) {
-        this.status = Objects.requireNonNull(status, "status");
+    /**
+     * Moves the ticket along the state machine ({@link TicketStatus#canTransitionTo}). Sets {@code resolvedAt}
+     * on resolution and clears it when a resolved ticket is reopened.
+     *
+     * @throws InvalidStateTransitionException if the transition is not allowed
+     */
+    public void changeStatus(TicketStatus target, Instant now) {
+        Objects.requireNonNull(target, "status");
+        if (!status.canTransitionTo(target)) {
+            throw InvalidStateTransitionException.between(status, target);
+        }
+        if (target == TicketStatus.RESOLVED) {
+            resolvedAt = now;
+        } else if (status == TicketStatus.RESOLVED) {
+            resolvedAt = null;
+        }
+        status = target;
+    }
+
+    /** Escalates with a reason (FR-TKT-7). */
+    public void escalate(String reason) {
+        if (!status.canTransitionTo(TicketStatus.ESCALATED)) {
+            throw InvalidStateTransitionException.between(status, TicketStatus.ESCALATED);
+        }
+        status = TicketStatus.ESCALATED;
+        escalationReason = Objects.requireNonNull(reason, "reason");
     }
 
     public TicketPriority getPriority() {
@@ -185,10 +210,6 @@ public class Ticket extends UpdatableEntity {
         return escalationReason;
     }
 
-    public void setEscalationReason(String escalationReason) {
-        this.escalationReason = escalationReason;
-    }
-
     public long getVersion() {
         return version;
     }
@@ -197,7 +218,4 @@ public class Ticket extends UpdatableEntity {
         return resolvedAt;
     }
 
-    public void setResolvedAt(Instant resolvedAt) {
-        this.resolvedAt = resolvedAt;
-    }
 }
