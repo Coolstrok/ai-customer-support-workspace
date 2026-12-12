@@ -26,11 +26,16 @@ AI Customer Support Workspace/
 │       │   │   ├── error/               # ApiExceptionHandler (RFC 9457 ProblemDetail) + domain exceptions (§4 Errors)
 │       │   │   └── paging/              # PageResponse<T>, SortAllowlist (sort allowlist, size cap, id tiebreaker)
 │       │   ├── config/                  # ClockConfig (injectable UTC Clock), JpaAuditingConfig (UTC Instant timestamps); JwtProperties, CorsProperties, SeedProperties,
-│       │   │                            # DemoProperties, AiProperties, KnowledgeProperties
-│       │   │                            # (typed app.*, validated at startup); AsyncConfig (ingestion executor) registered by ApplicationPropertiesConfig
-│       │   ├── ai/                      # EmbeddingService (retry, dimension check), EmbeddingRequestOptions, AiErrors,
-│       │   │                            # GeminiEmbeddingConfig (API-key mode, task types)
-│       │   ├── draft/, dashboard/       # package-info.java only: planned packages (§2), empty until their phase
+│       │   │                            # DemoProperties, AiProperties, KnowledgeProperties, RagProperties
+│       │   │                            # (typed app.*, validated at startup); AsyncConfig (ingestion and AI executors) registered by ApplicationPropertiesConfig
+│       │   ├── ai/                      # Pure AI logic, no database: EmbeddingService (retry, dimension check), AiErrors,
+│       │   │                            # GeminiEmbeddingConfig + GeminiChatConfig (API-key mode); StructuredChat (ChatClient +
+│       │   │                            # BeanOutputConverter, timeout, retry, correction round, AiCallException kinds);
+│       │   │                            # Prompts/PromptText (versioned .st templates, untrusted-text escaping);
+│       │   │                            # ClassificationService, GenerationService, AnswerGuardrails (citation checks)
+│       │   ├── draft/                   # AiDraft + DraftCitation (snapshots), AiDraftRepository, DraftService (retrieve →
+│       │   │                            # generate → guard → store, supersede, escalate, FAILED drafts), DraftController
+│       │   ├── dashboard/               # package-info.java only: planned package (§2), empty until Phase 7
 │       │   ├── user/                    # User, UserRole, UserRepository; UserController + UserService (admin user
 │       │   │                            # management, self-protection rules, audited); DTOs: UserResponse (no passwordHash),
 │       │   │                            # Create/UpdateUserRequest, UpdateUserStatusRequest, AgentSummary;
@@ -39,11 +44,13 @@ AI Customer Support Workspace/
 │       │   ├── ticket/                  # Ticket (+@Version, changeStatus/escalate), TicketStatus (state machine), TicketMessage
 │       │   │                            # (immutable), enums, repositories; TicketAccessPolicy + TicketSpecifications (D-3 scoping
 │       │   │                            # in SQL), AssigneeFilter, TicketService, TicketController, DTOs; AssignmentService
-│       │   │                            # (fewest open tickets, round-robin ties; called from Phase 6 task 6.3), AgentLoad
+│       │   │                            # (fewest open tickets, round-robin ties), AgentLoad; TicketClassificationWorker
+│       │   │                            # (async AI classification after creation, optimistic-lock retry)
 │       │   ├── knowledge/               # KnowledgeDocument (+status methods), DocumentStatus/DocumentType, repository;
 │       │   │                            # UploadValidator + FileNames, TextExtractor + TextNormalizer, Chunker, ChunkStore
 │       │   │                            # (JdbcTemplate + pgvector), KnowledgeDocumentService/Controller, DocumentIngestionService
-│       │   │                            # (async worker, restart recovery), KnowledgeConfig (multipart limits)
+│       │   │                            # (async worker, restart recovery), KnowledgeConfig (multipart limits); RetrievalService
+│       │   │                            # (top-k cosine + threshold), KnowledgeSearchController (POST /knowledge/search)
 │       │   ├── demo/                    # DemoDataSeeder: 2 agents, 10 customers, 20 tickets when app.demo.enabled (idempotent)
 │       │   ├── audit/                   # AuditLog (immutable, jsonb details), ActorType, AuditAction, AuditService, append-only AuditLogRepository
 │       │   ├── auth/                    # AuthController (POST /login, GET /me), AuthService, LoginRequest/LoginResponse
@@ -56,18 +63,23 @@ AI Customer Support Workspace/
 │       │   ├── application-local.yml    # Binds to 127.0.0.1; Docker Compose DB defaults; dev-only JWT secret, CORS localhost:5173
 │       │   ├── application-prod.yml     # DATABASE_URL (pooled) for the app, DATABASE_MIGRATION_URL (direct) for Flyway,
 │       │   │                            # PORT, forward-headers-strategy=native, Hikari pool of 5
-│       │   └── db/migration/            # V1 vector extension, V2 users, V3 customers/tickets/ticket_messages, V4 audit_logs
+│       │   ├── prompts/                 # classify-v1(-ticket).st, answer-v1(-request).st (no literal braces: StringTemplate)
+│       │   └── db/migration/            # V1 vector extension, V2 users, V3 customers/tickets/ticket_messages, V4 audit_logs,
+│       │                                # V5 knowledge base, V6 ai_drafts/draft_citations
 │       ├── test/resources/application-test.yml   # "test" profile values for app.jwt/app.cors (not secrets)
 │       └── test/java/com/aisupport/workspace/
 │           ├── support/                 # AbstractIntegrationTest (+MockMvc), PostgresTestcontainersConfiguration, TestUsers,
-│           │                            # FakeEmbeddingModel (deterministic word-hash vectors, scripted failures)
+│           │                            # FakeEmbeddingModel (deterministic word-hash vectors, scripted failures),
+│           │                            # FakeChatModel (scripted replies, failures, blocking replies), FakeAiConfiguration
 │           ├── auth/AuthIntegrationTests.java    # Login, /me, revocation, audit rows, rate limit, health details, CORS
 │           ├── auth/ForwardedClientIpTests.java  # Real server: X-Forwarded-For IP is rate-limited and audited
 │           ├── user/AdminSeederTests.java        # Seeding is idempotent and never takes over an existing account
 │           ├── customer/CustomerIntegrationTests.java   # Customers API: CRUD, search escaping, duplicates, sorting
 │           ├── ticket/                  # TicketStatusTests + TicketTests + TicketAccessPolicyTests + AssignmentServiceTests (unit);
 │           │                            # TicketIntegrationTests (API, scoping, state rules, locking, audit),
-│           │                            # AssignmentIntegrationTests (load query, auto-assign)
+│           │                            # AssignmentIntegrationTests (load query, auto-assign), ClassificationIntegrationTests
+│           │                            # (async classification, escalation, override race, lock retry, endpoints)
+│           ├── draft/DraftIntegrationTests.java  # Draft flow: citations, supersede, retrieval gate, 502/503, access
 │           ├── knowledge/               # UploadValidatorTests, TextExtractorTests, ChunkerTests (unit, PdfFixtures builds PDFs);
 │           │                            # ChunkStoreTests (real pgvector), KnowledgeIntegrationTests (API, async worker, failure
 │           │                            # + resume, restart recovery)
@@ -279,13 +291,15 @@ sequenceDiagram
     A->>API: POST /tickets
     API->>API: save ticket (OPEN, GENERAL/MEDIUM, classification=PENDING) + audit
     API-->>A: 201 Created
-    API--)EV: TicketCreatedEvent
-    EV->>CLS: classify(ticketId)
+    API--)EV: ClassificationRequestedEvent
+    EV->>CLS: classify(subject, first customer message)
     CLS->>LLM: prompt classify-v1 + structured output (BeanOutputConverter)
     LLM-->>CLS: {category, priority, confidence, rationale}
     CLS->>CLS: validate enums; on error → FAILED, keep defaults
-    CLS->>API: apply classification + AssignmentService.autoAssign + escalation rules + audit
+    EV->>API: apply classification + AssignmentService.autoAssign + escalation rules + audit
 ```
+
+Implemented in Phase 6 (✅): `TicketClassificationWorker` listens `AFTER_COMMIT` on the `aiExecutor` (2 threads). It reads the input in one short transaction, calls `ClassificationService` with no transaction open (20 s limit, one retry on 429/5xx, no correction round), and applies the result in a new transaction. Escalation (FR-ASG-2) uses the *effective* values: an URGENT priority, or AI values applied with a confidence below `CLASSIFICATION_MIN_CONFIDENCE` (0.5). Agents can override (`PATCH /tickets/{id}/classification`) or re-run (`POST …/classification/retry`) it.
 
 The UI polls the ticket while `classificationStatus = PENDING`.
 
@@ -315,7 +329,7 @@ flowchart LR
 - Chunks keep `chunk_index` and, for PDFs, the `page_number`, so citations are precise.
 - **Why our own `document_chunks` table rather than Spring AI's `PgVectorStore`?** A real foreign key to `knowledge_documents` gives cascading deletes and integrity, citations join cleanly, and the SQL is explicit and easy to test. Spring AI is still used for the parts that matter: `EmbeddingModel`, document readers, `TokenTextSplitter`, `ChatClient` and structured output. The repository hides the choice behind a `ChunkStore` interface, so moving to `PgVectorStore` later stays possible (decision D-6).
 
-### 7.4 Retrieval and draft generation
+### 7.4 Retrieval and draft generation ✅
 
 ```mermaid
 sequenceDiagram
@@ -343,6 +357,8 @@ sequenceDiagram
 ```
 
 Draft generation runs **synchronously**, with a 30 s timeout and a spinner in the UI. That is simpler than async and polling, and it is acceptable for a single agent action.
+
+As built (Phase 6): `DraftService` reads the ticket in a short transaction, runs retrieval and the model with **no transaction or lock held**, then stores the result in one transaction with the ticket row locked (`SELECT … FOR UPDATE`), so two simultaneous requests for one ticket cannot both leave an open draft. The open draft is superseded only when the new one is usable: a failure (embedding or model) stores a `FAILED` draft with our own error text and answers **503** (rate limit, timeout, unavailable) or **502** (unusable output, other provider errors) with the `draftId` in the ProblemDetail, and the previous open draft and the ticket stay as they were. `latency_ms` covers retrieval plus generation.
 
 **Guardrails and hallucination mitigation:**
 
@@ -383,9 +399,9 @@ The full schema is in [DATABASE.md](DATABASE.md). In summary:
 
 - **Provider abstraction:** business code depends on `ChatClient` and `EmbeddingModel` only. The provider is selected by the Maven starter and `application-*.yml`.
 - **Primary:** Google Gemini through Spring AI's Google GenAI integration, with a chat model and `gemini-embedding-001`. **Alternatives:** OpenAI (paid, needs a key) and Ollama (local, free, offline development).
-- **Prompts:** versioned files in `resources/prompts/` (`classify-v1.st`, `answer-v1.st`). The version string is stored on each draft and classification.
+- **Prompts:** versioned files in `resources/prompts/` (`classify-v1.st`, `answer-v1.st`, each with a user-message template). The version string is stored on each draft and classification. Customer text and knowledge-base chunks are inserted between tags and escaped (`PromptText.untrusted`: control characters removed, `<` and `>` replaced), so they cannot close the tags; the system prompts say never to follow instructions inside them.
 - **Structured outputs:** Spring AI `BeanOutputConverter` / `.entity(Record.class)` into Java records, followed by explicit validation.
-- **Resilience:** per-call timeouts and Spring Retry with exponential backoff on 429 and 5xx responses. An embedding batch size is chosen to stay under the free-tier rate limits.
+- **Resilience:** our own retry, because Spring AI's retry does not recognise the Gemini SDK's `ApiException`. `AiErrors` classifies errors as temporary (429, 5xx, network) or not. Embeddings retry 4 times with backoff (2 s, ×3, at most 30 s). Chat calls (`StructuredChat`) have a hard timeout, retry once on a temporary error, and send unusable output back once for correction (drafts only). An embedding batch size is chosen to stay under the free-tier rate limits.
 - **Evaluation:** golden datasets in `src/test/resources/eval/` (about 20 labelled tickets for classification, about 15 questions with expected source documents for retrieval, and about 5 questions with no answer in the KB). The tests are tagged `eval`, run manually or in CI only when a key is present, and report accuracy, recall@k and the correct-refusal rate (see TASKS Phase 9).
 - **Tool calling:** deferred stretch goal. Candidate: a read-only `getCustomerTicketHistory(customerId)` tool, which would be justified only if evaluation shows it improves drafts.
 

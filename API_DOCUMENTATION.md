@@ -128,17 +128,17 @@ Through `PATCH /status` you can set IN_PROGRESS, RESOLVED and CLOSED. ESCALATED 
 | Method | Path | Roles | Description |
 |---|---|---|---|
 | GET | `/tickets?status&priority&category&assignee&customerId&q&page&size&sort` ✅ | A, S | List, scoped as above. `assignee` = `me`, `unassigned` or a user ID (anything else is 400). `q` searches the subject and the customer's name and email. Sort fields: `createdAt` (default, desc), `updatedAt`, `subject` |
-| POST | `/tickets` ✅ | A, S | Create `{ customerId, subject ≤200, message ≤10000 }` → 201 with `Location`. Stores the first `CUSTOMER` message. Classification starts with status `PENDING`; the async AI run is added in Phase 6 (task 6.3) |
+| POST | `/tickets` ✅ | A, S | Create `{ customerId, subject ≤200, message ≤10000 }` → 201 with `Location`. Stores the first `CUSTOMER` message. Classification starts with status `PENDING` and runs in the background after the response: the ticket then gets the AI category and priority (unless an agent overrode them), is auto-assigned, and is escalated if the priority is URGENT or the confidence is below `CLASSIFICATION_MIN_CONFIDENCE`. If the AI fails, the status becomes `FAILED` and the defaults (GENERAL/MEDIUM) stay. Poll `GET /tickets/{id}` while `PENDING` |
 | GET | `/tickets/{id}` ✅ | A, S\* | Detail, including classification fields |
 | PATCH | `/tickets/{id}/status` ✅ | A, S\* | `{ status, version }`. See the status rules above |
 | PATCH | `/tickets/{id}/assignment` ✅ | A, S\* | `{ assigneeId \| null, version }`. An agent may only assign the ticket to themselves or release their own ticket (403 otherwise). The assignee must be an active user (400 on `assigneeId`) |
-| PATCH | `/tickets/{id}/classification` | A, S\* | Manual override `{ category, priority, version }` (Phase 6) |
-| POST | `/tickets/{id}/classification/retry` | A, S\* | Re-run AI classification → 202 (Phase 6) |
+| PATCH | `/tickets/{id}/classification` ✅ | A, S\* | Manual override `{ category, priority, version }` → 200 `TicketResponse` with status `OVERRIDDEN`. The `ai_*` values are kept, and a later AI result never replaces the agent's values. 409 for a stale version |
+| POST | `/tickets/{id}/classification/retry` ✅ | A, S\* | Re-run AI classification → 202 `TicketResponse` (status `PENDING`, or still `OVERRIDDEN`) |
 | POST | `/tickets/{id}/escalate` ✅ | A, S\* | `{ reason ≤300 }`. Allowed from OPEN, IN_PROGRESS and WAITING_ON_CUSTOMER |
 | GET | `/tickets/{id}/messages` ✅ | A, S\* | Thread, oldest first |
 | POST | `/tickets/{id}/messages` ✅ | A, S\* | `{ type: CUSTOMER \| INTERNAL_NOTE, body ≤10000 }` → 201. `AGENT_REPLY` is 400: replies are created **only** through draft approval. A `CUSTOMER` message on a CLOSED ticket is 409; on a WAITING_ON_CUSTOMER ticket it moves the ticket back to IN_PROGRESS |
 
-Status changes, assignments and escalations are written to the audit log with the old and new values.
+Status changes, assignments and escalations are written to the audit log with the old and new values. Classification adds `TICKET_CLASSIFIED` (actor `AI`), `TICKET_CLASSIFICATION_FAILED` (`SYSTEM`), `TICKET_CLASSIFICATION_OVERRIDDEN` and `TICKET_CLASSIFICATION_RETRIED` (the user).
 
 `TicketResponse`:
 
@@ -161,12 +161,16 @@ Status changes, assignments and escalations are written to the audit log with th
 
 | Method | Path | Roles | Description |
 |---|---|---|---|
-| POST | `/tickets/{id}/drafts` | A, S\* | Generate a draft (synchronous, ≤ 30 s). Supersedes the ticket's open draft (`DRAFT` or `INSUFFICIENT_CONTEXT`), if any. Returns 201 `DraftResponse`. The status can be `DRAFT`, `INSUFFICIENT_CONTEXT` or `FAILED` |
-| GET | `/tickets/{id}/drafts` | A, S\* | Draft history for the ticket |
-| GET | `/drafts/{id}` | A, S\* | Draft detail with citations |
+| POST | `/tickets/{id}/drafts` ✅ | A, S\* | Generate a draft (synchronous, ≤ 30 s). Retrieves context from the subject plus the latest customer message; the model is called only if a chunk reaches `RAG_MIN_SIMILARITY`. → 201 `DraftResponse` with `Location`, status `DRAFT` or `INSUFFICIENT_CONTEXT` (the ticket is then escalated). Supersedes the ticket's open draft. If retrieval or the model fails, a `FAILED` draft is stored (the open draft is kept) and the answer is **503** (rate limit, timeout, provider unavailable) or **502** (unusable output) with `draftId` in the ProblemDetail. 409 for a `RESOLVED` or `CLOSED` ticket |
+| GET | `/tickets/{id}/drafts` ✅ | A, S\* | Draft history for the ticket, newest first, with citations |
+| GET | `/drafts/{id}` ✅ | A, S\* | Draft detail with citations. 404 if the caller cannot see the ticket |
 | PUT | `/drafts/{id}` | A, S\* | Edit `{ finalContent, version }` (DRAFT only) |
 | POST | `/drafts/{id}/approve` | A, S\* | `{ finalContent?, version }` → creates an `AGENT_REPLY` message. The ticket moves to (or stays in) `WAITING_ON_CUSTOMER`. 409 if the ticket is `RESOLVED` or `CLOSED` |
 | POST | `/drafts/{id}/reject` | A, S\* | `{ reason, version }` |
+
+`citations` are snapshots: they stay readable after the document is deleted (`chunkId` becomes `null`). The `[n]` markers in the text match `rank`; the server drops any citation of context it did not supply, and an answer left with none becomes `INSUFFICIENT_CONTEXT`. `lowConfidence` is true for a `DRAFT` whose confidence is below `RAG_MIN_ANSWER_CONFIDENCE`. `reviewedBy` and the edit/approve/reject endpoints come in Phase 7.
+
+Audit actions: `DRAFT_GENERATED` (details: status, citation count, superseded draft, dropped citations) and `DRAFT_GENERATION_FAILED` by the user; `TICKET_ESCALATED` by `SYSTEM` for insufficient context.
 
 `DraftResponse`:
 
@@ -175,14 +179,14 @@ Status changes, assignments and escalations are written to the audit log with th
   "id": 101, "ticketId": 42, "status": "DRAFT",
   "aiOriginalContent": "Hi Dana, I'm sorry about the duplicate charge... [1]",
   "finalContent": null, "edited": false, "humanAuthored": false,
-  "confidence": 0.82, "retrievalTopSimilarity": 0.78,
+  "confidence": 0.82, "lowConfidence": false, "retrievalTopSimilarity": 0.78,
   "insufficientContext": false,
   "citations": [
-    { "rank": 1, "documentId": 3, "documentTitle": "Refund Policy", "chunkIndex": 4,
+    { "rank": 1, "chunkId": 57, "documentId": 3, "documentTitle": "Refund Policy", "chunkIndex": 4,
       "pageNumber": 2, "excerpt": "Duplicate charges are refunded within 5 business days...", "similarity": 0.78 }
   ],
-  "modelName": "gemini-…", "promptVersion": "answer-v1", "latencyMs": 3120,
-  "requestedBy": { "id": 2, "fullName": "Alex Agent" }, "reviewedBy": null,
+  "modelName": "gemini-…", "promptVersion": "answer-v1", "latencyMs": 3120, "errorMessage": null,
+  "requestedBy": { "id": 2, "fullName": "Alex Agent" },
   "version": 0, "createdAt": "2026-11-23T10:25:00Z"
 }
 ```
@@ -201,7 +205,7 @@ Everyone signed in can read documents and chunks; only admins upload, reprocess 
 | GET | `/knowledge/documents/{id}/chunks?page&size` ✅ | A, S | Chunks in document order, text only, no vectors: `[{ id, chunkIndex, pageNumber, content, tokenCount }]` |
 | POST | `/knowledge/documents/{id}/reprocess` ✅ | A | → 202. Queues a `FAILED` document again (or an `UPLOADED` one that never started). Only chunks still missing a vector are embedded. 409 for `PROCESSING` or `READY` |
 | DELETE | `/knowledge/documents/{id}` ✅ | A | 204. Deletes the chunks too (cascade). Allowed in any status. Citation snapshots remain (Phase 7) |
-| POST | `/knowledge/search` | A, S | `{ query, k? }` → `[{ chunkId, documentId, documentTitle, chunkIndex, pageNumber, excerpt, similarity }]` (Phase 6) |
+| POST | `/knowledge/search` ✅ | A, S | Search tester: `{ query (1–4000 chars), k? (1–20, default RAG_TOP_K) }` → `{ minSimilarity, results: [{ chunkId, documentId, documentTitle, chunkIndex, pageNumber, excerpt (≤ 400 chars), similarity, relevant }] }`, nearest first, READY documents only. `relevant` means the chunk reaches the threshold and would be given to the model. 503 if the query cannot be embedded |
 
 `DocumentResponse`:
 

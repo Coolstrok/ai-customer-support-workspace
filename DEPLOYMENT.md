@@ -44,10 +44,11 @@ GitHub ──► GitHub Actions CI (build + test) ──► Render/Vercel auto-d
 | `JWT_EXPIRATION_MINUTES` | backend | `60` (default). Must be 1–1440 |
 | `CORS_ALLOWED_ORIGINS` | backend | `https://<app>.vercel.app,http://localhost:5173`. Exact origins only: no trailing slash, path or wildcard. Startup fails otherwise. The `local` profile defaults to `http://localhost:5173` |
 | `AI_PROVIDER_API_KEY` | backend | Secret: the Gemini API key (D-1). **Required in every profile** (local too); startup fails with `AI_PROVIDER_API_KEY is not set` otherwise. Only the `test` profile runs without it, using a fake embedding model |
-| `AI_CHAT_MODEL` | backend | Gemini chat model ID, chosen at Phase 6 |
+| `AI_CHAT_MODEL` | backend | `gemini-3.5-flash-lite` (default). Used for classification and drafts; all prompts request JSON replies |
+| `CLASSIFICATION_MIN_CONFIDENCE` | backend | `0.5` (default). A classified ticket below it is escalated (FR-ASG-2) |
 | `AI_EMBEDDING_MODEL` | backend | `gemini-embedding-001` |
 | `AI_EMBEDDING_DIMENSIONS` | backend | `768` (default). Any other value stops startup, because `document_chunks.embedding` is `vector(768)` |
-| `RAG_TOP_K` / `RAG_MIN_SIMILARITY` | backend | `5` / calibrated by evaluation |
+| `RAG_TOP_K` / `RAG_MIN_SIMILARITY` / `RAG_MIN_ANSWER_CONFIDENCE` | backend | `5` / `0.57` / `0.6` (defaults). `RAG_TOP_K` must be 1–20. The similarity threshold depends on the embedding model. `0.57` comes from a first calibration with `gemini-embedding-001` on the sample KB (2026-12-12): the top match for 6 answerable questions scored 0.592–0.662, and for 5 questions the KB cannot answer 0.436–0.526. Task 9.12 repeats this on a larger set. Below the answer confidence, a draft gets a warning |
 | `UPLOAD_MAX_SIZE_MB` | backend | `10` (default). Sets both the multipart limit (413 before the file is read) and the upload validator's limit |
 | `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` | backend | Optional. Creates the first admin at startup only when no admin exists; harmless to leave set. Set both or neither; the password must be 12 characters to 72 bytes, or startup fails. Secret. The `local` profile seeds `admin@demo.local` / `local-admin-password` |
 | `DEMO_DATA_ENABLED` | backend | `true` for the demo deployment: creates 2 demo agents, 10 customers (`@example.com`) and 20 tickets once (skipped if `alex.agent@demo.local` exists). Default `false`; the `local` profile defaults it to `true` |

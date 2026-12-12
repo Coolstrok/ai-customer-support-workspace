@@ -94,6 +94,26 @@ public class ChunkStore {
                 .map(text -> text == null ? null : parseVector(text));
     }
 
+    /**
+     * The {@code k} chunks of READY documents nearest to {@code query} by cosine distance, nearest first
+     * (DATABASE.md, retrieval query). Ordering by the distance operator lets PostgreSQL use the HNSW index; the
+     * similarity threshold is applied by the caller for the same reason.
+     */
+    public List<ChunkMatch> findNearest(float[] query, int k) {
+        String vector = toVectorLiteral(query);
+        return jdbc.query("""
+                SELECT c.id, c.document_id, d.title, c.chunk_index, c.page_number, c.content,
+                       1 - (c.embedding <=> ?::vector) AS similarity
+                FROM document_chunks c
+                JOIN knowledge_documents d ON d.id = c.document_id AND d.status = 'READY'
+                WHERE c.embedding IS NOT NULL
+                ORDER BY c.embedding <=> ?::vector, c.id
+                LIMIT ?""", (rs, i) -> new ChunkMatch(rs.getLong("id"), rs.getLong("document_id"),
+                        rs.getString("title"), rs.getInt("chunk_index"), (Integer) rs.getObject("page_number"),
+                        rs.getString("content"), rs.getDouble("similarity")),
+                vector, vector, k);
+    }
+
     static String toVectorLiteral(float[] vector) {
         StringJoiner joiner = new StringJoiner(",", "[", "]");
         for (float value : vector) {

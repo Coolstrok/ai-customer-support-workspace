@@ -1,6 +1,6 @@
 # Database — AI Customer-Support Workspace
 
-> Status: **V1–V4 implemented** (`users`, `customers`, `tickets`, `ticket_messages`, `audit_logs`), verified 2026-12-05 by `SchemaMigrationTests` against a fresh Postgres 17 + pgvector container. The knowledge-base and draft tables (V5, V6) are still planned. The Flyway migrations in `backend/src/main/resources/db/migration/` are the source of truth; `SchemaMigrationTests` fails if a column here and in the migrations stop matching, so update both together.
+> Status: **V1–V6 implemented** (`users`, `customers`, `tickets`, `ticket_messages`, `audit_logs`, `knowledge_documents`, `document_chunks`, `ai_drafts`, `draft_citations`), verified 2026-12-12 by `SchemaMigrationTests` against a fresh Postgres 17 + pgvector container. The Flyway migrations in `backend/src/main/resources/db/migration/` are the source of truth; `SchemaMigrationTests` fails if a column here and in the migrations stop matching, so update both together.
 
 - **Engine:** PostgreSQL 17 with the `vector` extension (pgvector), run through Docker Compose locally and on Neon in production.
 - **Connections on Neon:** the app uses the **pooled** connection string; Flyway uses the **direct** (non-pooled) one through `spring.flyway.url`, because the pooler runs in transaction mode and Flyway relies on session-level locks. See [DEPLOYMENT.md §3](DEPLOYMENT.md#3-environment-variables).
@@ -124,7 +124,7 @@ Index: `ix_document_chunks_embedding USING hnsw (embedding vector_cosine_ops)`. 
 
 The table is accessed with plain SQL (`ChunkStore`, JdbcTemplate), not JPA: vectors are sent in pgvector's text form with a `::vector` cast (decision D-6).
 
-Retrieval query (planned, Phase 6):
+Retrieval query (`ChunkStore.findNearest`, Phase 6 ✅; it also skips rows without a vector and breaks ties by `c.id`):
 
 ```sql
 SELECT c.id, c.document_id, d.title, c.chunk_index, c.page_number, c.content,
@@ -176,6 +176,8 @@ Index: `(ticket_id, created_at DESC)`. Partial unique index: `UNIQUE (ticket_id)
 | similarity | NUMERIC(4,3) | NOT NULL |
 | rank | INT | NOT NULL |
 
+Constraints: `uq_draft_citations_rank (draft_id, rank)`, `rank > 0`. Index `ix_draft_citations_chunk` (for ON DELETE SET NULL when chunks are deleted). `ai_drafts` also checks confidence 0–1, similarity −1–1, latency ≥ 0, and that `reviewed_by_id` and `reviewed_at` are set together.
+
 ### audit_logs
 | Column | Type | Constraints |
 |---|---|---|
@@ -200,7 +202,7 @@ Indexes: `(entity_type, entity_id)`, `(actor_user_id)`, `(created_at DESC)`. The
 | V3__customers_tickets.sql ✅ | customers, tickets, ticket_messages (draft_id FK added in V6) |
 | V4__audit_logs.sql ✅ | audit_logs |
 | V5__knowledge.sql ✅ | knowledge_documents, document_chunks (nullable `vector(768)`), HNSW cosine index |
-| V6__ai_drafts.sql | ai_drafts, draft_citations, FK ticket_messages.draft_id |
+| V6__ai_drafts.sql ✅ | ai_drafts, draft_citations, FK `fk_ticket_messages_draft`, partial unique index `uq_ai_drafts_open_per_ticket` |
 
 Demo seed data is loaded by `demo/DemoDataSeeder`, an idempotent `ApplicationRunner` switched on by `app.demo.enabled` (`DEMO_DATA_ENABLED`; on by default in the `local` profile), not by Flyway. That keeps production migrations free of demo data. It creates 2 agents, 10 customers with `@example.com` addresses and 20 tickets covering every status. Tickets reach their status through the domain state machine, so `resolved_at` and `escalation_reason` are consistent, and they carry `classification_prompt_version = 'demo-seed'`. It runs after the admin seeder and does nothing if the marker agent `alex.agent@demo.local` already exists. Sample knowledge-base documents are in `docs/sample-kb/` and are uploaded through the API like any other document, since embedding them needs the AI provider.
 

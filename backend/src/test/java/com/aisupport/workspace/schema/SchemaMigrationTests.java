@@ -16,7 +16,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Verifies that migrations V1–V5 apply to a fresh database and that the resulting schema matches DATABASE.md.
+ * Verifies that migrations V1–V6 apply to a fresh database and that the resulting schema matches DATABASE.md.
  * Each test runs in a transaction that is rolled back, so tests don't see each other's rows.
  */
 @Transactional
@@ -37,7 +37,7 @@ class SchemaMigrationTests extends AbstractIntegrationTest {
                 .map(MigrationInfo::getVersion)
                 .map(Object::toString)
                 .toList();
-        assertThat(applied).containsExactly("1", "2", "3", "4", "5");
+        assertThat(applied).containsExactly("1", "2", "3", "4", "5", "6");
     }
 
     @Test
@@ -127,7 +127,39 @@ class SchemaMigrationTests extends AbstractIntegrationTest {
                     "content text NOT NULL",
                     "token_count integer NOT NULL",
                     "embedding vector(768) NULL",
-                    "created_at timestamptz NOT NULL"));
+                    "created_at timestamptz NOT NULL"),
+            "ai_drafts", List.of(
+                    "id bigint NOT NULL",
+                    "ticket_id bigint NOT NULL",
+                    "status varchar(25) NOT NULL",
+                    "ai_original_content text NULL",
+                    "final_content text NULL",
+                    "edited boolean NOT NULL",
+                    "human_authored boolean NOT NULL",
+                    "confidence numeric(4,3) NULL",
+                    "retrieval_top_similarity numeric(4,3) NULL",
+                    "model_name varchar(100) NULL",
+                    "prompt_version varchar(30) NULL",
+                    "latency_ms integer NULL",
+                    "error_message varchar(1000) NULL",
+                    "rejection_reason varchar(500) NULL",
+                    "requested_by_id bigint NOT NULL",
+                    "reviewed_by_id bigint NULL",
+                    "reviewed_at timestamptz NULL",
+                    "version bigint NOT NULL",
+                    "created_at timestamptz NOT NULL",
+                    "updated_at timestamptz NOT NULL"),
+            "draft_citations", List.of(
+                    "id bigint NOT NULL",
+                    "draft_id bigint NOT NULL",
+                    "chunk_id bigint NULL",
+                    "document_id bigint NULL",
+                    "document_title varchar(200) NOT NULL",
+                    "chunk_index integer NOT NULL",
+                    "page_number integer NULL",
+                    "excerpt text NOT NULL",
+                    "similarity numeric(4,3) NOT NULL",
+                    "rank integer NOT NULL"));
 
     @Test
     void tablesHaveTheDocumentedColumns() {
@@ -146,7 +178,9 @@ class SchemaMigrationTests extends AbstractIntegrationTest {
                 "ix_ticket_messages_ticket_created",
                 "ix_audit_logs_entity", "ix_audit_logs_actor", "ix_audit_logs_created_at",
                 "uq_knowledge_documents_checksum", "ix_knowledge_documents_created_at",
-                "uq_document_chunks_document_index", "ix_document_chunks_embedding");
+                "uq_document_chunks_document_index", "ix_document_chunks_embedding",
+                "ix_ai_drafts_ticket_created", "uq_ai_drafts_open_per_ticket", "uq_draft_citations_rank",
+                "ix_draft_citations_chunk");
     }
 
     @Test
@@ -297,6 +331,73 @@ class SchemaMigrationTests extends AbstractIntegrationTest {
         assertThatThrownBy(() -> jdbc.update(
                 "INSERT INTO audit_logs (actor_type, action, entity_type) VALUES ('BOT', 'X', 'TICKET')"))
                 .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("ck_audit_logs_actor_type");
+    }
+
+    // ---------------------------------------------------------------- AI drafts
+
+    private long insertDraft(long ticketId, long userId, String status) {
+        return jdbc.queryForObject("INSERT INTO ai_drafts (ticket_id, status, requested_by_id) VALUES (?, ?, ?) "
+                + "RETURNING id", Long.class, ticketId, status, userId);
+    }
+
+    @Test
+    void aTicketHasAtMostOneOpenDraft() {
+        long userId = insertUser("a@demo.local", "SUPPORT_AGENT");
+        long ticketId = insertTicket(insertCustomer("c@example.com"), userId);
+        insertDraft(ticketId, userId, "SUPERSEDED");
+        insertDraft(ticketId, userId, "FAILED");
+        insertDraft(ticketId, userId, "DRAFT");
+        long other = insertTicket(insertCustomer("d@example.com"), userId);
+        insertDraft(other, userId, "INSUFFICIENT_CONTEXT");  // another ticket is unaffected
+
+        // Last: a failed statement aborts the rest of the transaction in PostgreSQL.
+        assertThatThrownBy(() -> insertDraft(ticketId, userId, "INSUFFICIENT_CONTEXT"))
+                .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("uq_ai_drafts_open_per_ticket");
+    }
+
+    @Test
+    void rejectsUnknownDraftStatus() {
+        long userId = insertUser("a@demo.local", "SUPPORT_AGENT");
+        long ticketId = insertTicket(insertCustomer("c@example.com"), userId);
+        assertThatThrownBy(() -> insertDraft(ticketId, userId, "SENT"))
+                .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("ck_ai_drafts_status");
+    }
+
+    @Test
+    void rejectsDraftConfidenceAboveOne() {
+        long userId = insertUser("a@demo.local", "SUPPORT_AGENT");
+        long ticketId = insertTicket(insertCustomer("c@example.com"), userId);
+        assertThatThrownBy(() -> jdbc.update("INSERT INTO ai_drafts (ticket_id, status, requested_by_id, confidence) "
+                + "VALUES (?, 'DRAFT', ?, 1.5)", ticketId, userId))
+                .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("ck_ai_drafts_confidence");
+    }
+
+    @Test
+    void citationsKeepTheirSnapshotWhenTheDocumentIsDeleted() {
+        long userId = insertUser("a@demo.local", "SUPPORT_AGENT");
+        long draftId = insertDraft(insertTicket(insertCustomer("c@example.com"), userId), userId, "DRAFT");
+        long documentId = insertDocument("c".repeat(64));
+        long chunkId = jdbc.queryForObject("INSERT INTO document_chunks (document_id, chunk_index, content, token_count) "
+                + "VALUES (?, 0, 'Refunds take five days.', 5) RETURNING id", Long.class, documentId);
+        jdbc.update("INSERT INTO draft_citations (draft_id, chunk_id, document_id, document_title, chunk_index, excerpt, "
+                + "similarity, rank) VALUES (?, ?, ?, 'Refunds', 0, 'Refunds take five days.', 0.812, 1)",
+                draftId, chunkId, documentId);
+
+        jdbc.update("DELETE FROM knowledge_documents WHERE id = ?", documentId);
+
+        Map<String, Object> citation = jdbc.queryForMap(
+                "SELECT chunk_id, document_id, document_title FROM draft_citations WHERE draft_id = ?", draftId);
+        assertThat(citation.get("chunk_id")).isNull();
+        assertThat(citation.get("document_id")).isEqualTo(documentId);
+        assertThat(citation.get("document_title")).isEqualTo("Refunds");
+    }
+
+    @Test
+    void messagesCanOnlyPointToAnExistingDraft() {
+        long ticketId = insertTicket(insertCustomer("c@example.com"), insertUser("a@demo.local", "SUPPORT_AGENT"));
+        assertThatThrownBy(() -> jdbc.update("INSERT INTO ticket_messages (ticket_id, type, body, draft_id) "
+                + "VALUES (?, 'AGENT_REPLY', 'Hi', 999999)", ticketId))
+                .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("fk_ticket_messages_draft");
     }
 
     // ---------------------------------------------------------------- helpers

@@ -7,6 +7,7 @@ import java.util.List;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolationException;
 import org.jspecify.annotations.Nullable;
+import com.aisupport.workspace.ai.EmbeddingFailedException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.MessageSourceResolvable;
@@ -131,6 +132,22 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
                 .map(v -> new FieldViolation(lastPathNode(v.getPropertyPath().toString()), v.getMessage()))
                 .toList();
         return validationProblem(violations);
+    }
+
+    @ExceptionHandler(UpstreamFailureException.class)
+    ProblemDetail handleUpstreamFailure(UpstreamFailureException ex) {
+        ProblemDetail problem = problem(ex.status(), ex.status() == HttpStatus.SERVICE_UNAVAILABLE
+                ? "AI provider unavailable" : "AI provider error", ex.getMessage());
+        ex.properties().forEach(problem::setProperty);
+        return problem;
+    }
+
+    /** The provider could not embed a search query; the message is ours, never the provider's (see the exception). */
+    @ExceptionHandler(EmbeddingFailedException.class)
+    ProblemDetail handleEmbeddingFailed(EmbeddingFailedException ex) {
+        log.warn("Embedding failed: {}", ex.getMessage());
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "AI provider unavailable",
+                "The AI provider could not process the request. Please try again shortly.");
     }
 
     @ExceptionHandler(Exception.class)

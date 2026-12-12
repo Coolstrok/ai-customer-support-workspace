@@ -47,6 +47,11 @@ app:
       min-confidence: ${CLASSIFICATION_MIN_CONFIDENCE:0.5}
   knowledge:
     max-file-size: ${UPLOAD_MAX_SIZE_MB:10}MB
+  # Retrieval (FR-RAG-1). The similarity threshold depends on the embedding model (first calibration 2026-12-12: answerable 0.59–0.66, unanswerable ≤ 0.53; redone in task 9.12).
+  rag:
+    top-k: ${RAG_TOP_K:5}
+    min-similarity: ${RAG_MIN_SIMILARITY:0.57}
+    min-answer-confidence: ${RAG_MIN_ANSWER_CONFIDENCE:0.6}
 
 management:
   endpoints:
