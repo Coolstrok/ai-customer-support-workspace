@@ -24,6 +24,11 @@ public final class TicketRequests {
     public record Assign(Long assigneeId, @NotNull Long version) {
     }
 
+    /** {@code PATCH /tickets/{id}/classification}: an agent's manual category and priority (FR-CLS-3). */
+    public record OverrideClassification(@NotNull TicketCategory category, @NotNull TicketPriority priority,
+                                         @NotNull Long version) {
+    }
+
     /** {@code POST /tickets/{id}/escalate} (FR-TKT-7). */
     public record Escalate(@NotBlank @Size(max = 300) String reason) {
     }

@@ -71,6 +71,20 @@ class TicketController {
         return ticketService.assign(id, request, caller);
     }
 
+    @PatchMapping("/tickets/{id}/classification")
+    TicketResponse overrideClassification(@PathVariable Long id,
+                                          @Valid @RequestBody TicketRequests.OverrideClassification request,
+                                          @AuthenticationPrincipal AuthenticatedUser caller) {
+        return ticketService.overrideClassification(id, request, caller);
+    }
+
+    /** 202: the new run happens in the background; poll the ticket for the result. */
+    @PostMapping("/tickets/{id}/classification/retry")
+    ResponseEntity<TicketResponse> retryClassification(@PathVariable Long id,
+                                                       @AuthenticationPrincipal AuthenticatedUser caller) {
+        return ResponseEntity.accepted().body(ticketService.retryClassification(id, caller));
+    }
+
     @PostMapping("/tickets/{id}/escalate")
     TicketResponse escalate(@PathVariable Long id, @Valid @RequestBody TicketRequests.Escalate request,
                             @AuthenticationPrincipal AuthenticatedUser caller) {

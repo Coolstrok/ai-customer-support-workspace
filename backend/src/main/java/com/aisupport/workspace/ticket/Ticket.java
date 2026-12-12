@@ -105,6 +105,45 @@ public class Ticket extends UpdatableEntity {
         this.classificationPromptVersion = promptVersion;
     }
 
+    /**
+     * Applies an AI classification (FR-CLS-1, -5): the suggestion is always stored, but an agent's earlier manual
+     * override wins, so the effective category and priority change only when the ticket is not OVERRIDDEN.
+     *
+     * @return whether the AI values became the effective ones
+     */
+    public boolean applyAiClassification(TicketCategory category, TicketPriority priority, BigDecimal confidence,
+                                         String rationale, String promptVersion) {
+        recordAiSuggestion(category, priority, confidence, rationale, promptVersion);
+        if (classificationStatus == ClassificationStatus.OVERRIDDEN) {
+            return false;
+        }
+        this.category = category;
+        this.priority = priority;
+        this.classificationStatus = ClassificationStatus.COMPLETED;
+        return true;
+    }
+
+    /** FR-CLS-2: the defaults stay. An override stays an override. */
+    public void markClassificationFailed() {
+        if (classificationStatus != ClassificationStatus.OVERRIDDEN) {
+            classificationStatus = ClassificationStatus.FAILED;
+        }
+    }
+
+    /** FR-CLS-3: the agent's values become effective; the AI suggestion is kept in the ai_* fields. */
+    public void overrideClassification(TicketCategory category, TicketPriority priority) {
+        this.category = Objects.requireNonNull(category, "category");
+        this.priority = Objects.requireNonNull(priority, "priority");
+        this.classificationStatus = ClassificationStatus.OVERRIDDEN;
+    }
+
+    /** FR-CLS-4: shows the run as pending again, unless an agent's override is in place. */
+    public void requestClassification() {
+        if (classificationStatus != ClassificationStatus.OVERRIDDEN) {
+            classificationStatus = ClassificationStatus.PENDING;
+        }
+    }
+
     public Customer getCustomer() {
         return customer;
     }

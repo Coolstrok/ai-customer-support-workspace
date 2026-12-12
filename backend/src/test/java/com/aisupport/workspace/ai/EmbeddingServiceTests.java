@@ -24,7 +24,9 @@ import org.springframework.web.client.ResourceAccessException;
 class EmbeddingServiceTests {
 
     private static final AiProperties PROPERTIES = new AiProperties("key", new AiProperties.Embedding(
-            "gemini-embedding-001", 768, 4, Duration.ofSeconds(2), Duration.ofSeconds(10)));
+            "gemini-embedding-001", 768, 4, Duration.ofSeconds(2), Duration.ofSeconds(10)),
+            new AiProperties.Chat("model", Duration.ofSeconds(30), 0.2),
+            new AiProperties.Classification(true, 0.5, Duration.ofSeconds(20)));
     private static final EmbeddingOptions DOCUMENTS = EmbeddingOptions.builder().model("docs").build();
     private static final EmbeddingOptions QUERY = EmbeddingOptions.builder().model("query").build();
 

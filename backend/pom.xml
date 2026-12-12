@@ -72,6 +72,11 @@
             <artifactId>spring-ai-starter-model-google-genai-embedding</artifactId>
         </dependency>
         <dependency>
+            <!-- Gemini chat (D-1): ticket classification and grounded answers -->
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-starter-model-google-genai</artifactId>
+        </dependency>
+        <dependency>
             <!-- Page-aware PDF text extraction (PDFBox) -->
             <groupId>org.springframework.ai</groupId>
             <artifactId>spring-ai-pdf-document-reader</artifactId>

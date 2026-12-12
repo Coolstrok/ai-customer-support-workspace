@@ -61,4 +61,35 @@ class TicketTests {
 
         assertThatThrownBy(() -> ticket.escalate("again")).isInstanceOf(InvalidStateTransitionException.class);
     }
+
+    @Test
+    void aiClassificationBecomesEffectiveUnlessAnAgentOverrodeIt() {
+        Ticket ticket = ticket();
+        assertThat(ticket.applyAiClassification(TicketCategory.BILLING, TicketPriority.HIGH,
+                new java.math.BigDecimal("0.9"), "r", "classify-v1")).isTrue();
+        assertThat(ticket.getCategory()).isEqualTo(TicketCategory.BILLING);
+        assertThat(ticket.getClassificationStatus()).isEqualTo(ClassificationStatus.COMPLETED);
+
+        ticket.overrideClassification(TicketCategory.SHIPPING, TicketPriority.LOW);
+        assertThat(ticket.applyAiClassification(TicketCategory.ACCOUNT, TicketPriority.URGENT,
+                new java.math.BigDecimal("0.8"), "r2", "classify-v1")).isFalse();
+        assertThat(ticket.getCategory()).isEqualTo(TicketCategory.SHIPPING);
+        assertThat(ticket.getAiCategory()).as("the newest suggestion is stored").isEqualTo(TicketCategory.ACCOUNT);
+        assertThat(ticket.getClassificationStatus()).isEqualTo(ClassificationStatus.OVERRIDDEN);
+
+        ticket.markClassificationFailed();
+        ticket.requestClassification();
+        assertThat(ticket.getClassificationStatus()).as("an override survives failures and retries")
+                .isEqualTo(ClassificationStatus.OVERRIDDEN);
+    }
+
+    @Test
+    void failureAndRetryChangeOnlyTheClassificationStatus() {
+        Ticket ticket = ticket();
+        ticket.markClassificationFailed();
+        assertThat(ticket.getClassificationStatus()).isEqualTo(ClassificationStatus.FAILED);
+        assertThat(ticket.getCategory()).isEqualTo(TicketCategory.GENERAL);
+        ticket.requestClassification();
+        assertThat(ticket.getClassificationStatus()).isEqualTo(ClassificationStatus.PENDING);
+    }
 }

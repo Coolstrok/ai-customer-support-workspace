@@ -10,10 +10,13 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * where the provider is wired up ({@code ai/GeminiEmbeddingConfig}), so tests that use a fake model need none.
  *
  * @param apiKey    secret; masked in {@link #toString()}
- * @param embedding embedding model, vector size and retry policy
+ * @param embedding      embedding model, vector size and retry policy
+ * @param chat           chat model and the time limit for one AI answer
+ * @param classification ticket classification (FR-CLS, FR-ASG-2)
  */
 @ConfigurationProperties("app.ai")
-public record AiProperties(String apiKey, @DefaultValue Embedding embedding) {
+public record AiProperties(String apiKey, @DefaultValue Embedding embedding, @DefaultValue Chat chat,
+                           @DefaultValue Classification classification) {
 
     /** The vector size of {@code document_chunks.embedding}; changing it needs a migration and re-embedding. */
     public static final int SCHEMA_DIMENSIONS = 768;
@@ -50,8 +53,44 @@ public record AiProperties(String apiKey, @DefaultValue Embedding embedding) {
         }
     }
 
+    /**
+     * @param model       {@code AI_CHAT_MODEL}; Gemini 2.5 models are closed to new keys, so a 3.x model (task 1.5)
+     * @param timeout     the whole AI call, retries included; a draft request waits for it (FR-RAG-7)
+     * @param temperature low, for consistent and factual answers
+     */
+    public record Chat(@DefaultValue("gemini-3.5-flash-lite") String model,
+                       @DefaultValue("30s") Duration timeout,
+                       @DefaultValue("0.2") double temperature) {
+
+        public Chat {
+            if (model == null || model.isBlank()) {
+                throw new IllegalArgumentException("AI_CHAT_MODEL must not be blank");
+            }
+            if (timeout.isNegative() || timeout.isZero()) {
+                throw new IllegalArgumentException("app.ai.chat.timeout must be positive");
+            }
+        }
+    }
+
+    /**
+     * @param enabled       classify new tickets automatically (FR-CLS-1)
+     * @param minConfidence below this, a classified ticket is escalated for an admin (FR-ASG-2)
+     * @param timeout       one classification, retries included
+     */
+    public record Classification(@DefaultValue("true") boolean enabled,
+                                 @DefaultValue("0.5") double minConfidence,
+                                 @DefaultValue("20s") Duration timeout) {
+
+        public Classification {
+            if (minConfidence < 0 || minConfidence > 1) {
+                throw new IllegalArgumentException("CLASSIFICATION_MIN_CONFIDENCE must be between 0 and 1");
+            }
+        }
+    }
+
     @Override
     public String toString() {
-        return "AiProperties[apiKey=" + (hasApiKey() ? "***" : "<not set>") + ", embedding=" + embedding + "]";
+        return "AiProperties[apiKey=" + (hasApiKey() ? "***" : "<not set>") + ", embedding=" + embedding
+                + ", chat=" + chat + ", classification=" + classification + "]";
     }
 }

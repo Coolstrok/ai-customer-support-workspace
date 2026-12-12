@@ -18,6 +18,7 @@ import com.aisupport.workspace.customer.CustomerService;
 import com.aisupport.workspace.security.AuthenticatedUser;
 import com.aisupport.workspace.user.User;
 import com.aisupport.workspace.user.UserRepository;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
@@ -58,10 +59,11 @@ public class TicketService {
     private final TicketAccessPolicy accessPolicy;
     private final AuditService auditService;
     private final Clock clock;
+    private final ApplicationEventPublisher events;
 
     public TicketService(TicketRepository tickets, TicketMessageRepository messages, CustomerService customerService,
                          UserRepository users, TicketAccessPolicy accessPolicy, AuditService auditService,
-                         Clock clock) {
+                         Clock clock, ApplicationEventPublisher events) {
         this.tickets = tickets;
         this.messages = messages;
         this.customerService = customerService;
@@ -69,6 +71,7 @@ public class TicketService {
         this.accessPolicy = accessPolicy;
         this.auditService = auditService;
         this.clock = clock;
+        this.events = events;
     }
 
     // ---- create and read ----
@@ -82,6 +85,7 @@ public class TicketService {
         auditService.record(AuditAction.TICKET_CREATED, ENTITY, ticket.getId(),
                 Map.of("customerId", customer.getId(), "subject", ticket.getSubject()));
         tickets.flush();
+        events.publishEvent(new ClassificationRequestedEvent(ticket.getId()));  // runs after the commit (FR-CLS-1)
         return TicketResponse.from(ticket);
     }
 
@@ -155,6 +159,28 @@ public class TicketService {
         details.put("from", currentId);
         details.put("to", request.assigneeId());
         auditService.record(AuditAction.TICKET_ASSIGNED, ENTITY, id, details);
+        return saved(ticket);
+    }
+
+    /** FR-CLS-3: the agent's category and priority win from now on; the AI suggestion stays for evaluation. */
+    public TicketResponse overrideClassification(Long id, TicketRequests.OverrideClassification request,
+                                                 AuthenticatedUser caller) {
+        Ticket ticket = accessible(id, caller);
+        requireVersion(ticket, request.version());
+        Map<String, Object> details = Map.of(
+                "from", Map.of("category", ticket.getCategory().name(), "priority", ticket.getPriority().name()),
+                "to", Map.of("category", request.category().name(), "priority", request.priority().name()));
+        ticket.overrideClassification(request.category(), request.priority());
+        auditService.record(AuditAction.TICKET_CLASSIFICATION_OVERRIDDEN, ENTITY, id, details);
+        return saved(ticket);
+    }
+
+    /** FR-CLS-4: queues another classification run; it is applied with the same rules as the first one. */
+    public TicketResponse retryClassification(Long id, AuthenticatedUser caller) {
+        Ticket ticket = accessible(id, caller);
+        ticket.requestClassification();
+        auditService.record(AuditAction.TICKET_CLASSIFICATION_RETRIED, ENTITY, id, Map.of());
+        events.publishEvent(new ClassificationRequestedEvent(id));
         return saved(ticket);
     }
 

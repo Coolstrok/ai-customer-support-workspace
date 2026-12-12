@@ -11,6 +11,13 @@ spring:
     open-in-view: false
     hibernate:
       ddl-auto: validate
+  # Spring AI's Gemini chat model: same model as app.ai.chat.model, and JSON replies (all our prompts ask for JSON).
+  ai:
+    google:
+      genai:
+        chat:
+          model: ${AI_CHAT_MODEL:gemini-3.5-flash-lite}
+          response-mime-type: application/json
 
 # Typed app settings (config/*Properties). No defaults here: production must set every variable,
 # and the app refuses to start if one is missing or malformed. The local and test profiles supply dev values.
@@ -34,6 +41,10 @@ app:
     embedding:
       model: ${AI_EMBEDDING_MODEL:gemini-embedding-001}
       dimensions: ${AI_EMBEDDING_DIMENSIONS:768}
+    chat:
+      model: ${AI_CHAT_MODEL:gemini-3.5-flash-lite}
+    classification:
+      min-confidence: ${CLASSIFICATION_MIN_CONFIDENCE:0.5}
   knowledge:
     max-file-size: ${UPLOAD_MAX_SIZE_MB:10}MB
 

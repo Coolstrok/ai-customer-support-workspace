@@ -43,8 +43,12 @@ final class AiErrors {
         return OptionalInt.empty();
     }
 
-    /** A message safe to store and show: the status code and our wording, never the provider's text. */
-    static String describe(Throwable error) {
+    /**
+     * A message safe to store and show: the status code and our wording, never the provider's text.
+     *
+     * @param provider e.g. "embedding provider" or "AI provider"
+     */
+    static String describe(Throwable error, String provider) {
         OptionalInt status = httpStatus(error);
         if (status.isPresent()) {
             int code = status.getAsInt();
@@ -55,10 +59,10 @@ final class AiErrors {
                 case 429 -> "rate limit or daily quota was exceeded";
                 default -> code >= 500 ? "had a server error" : "returned an error";
             };
-            return "The embedding provider " + reason + " (HTTP " + code + ")";
+            return "The " + provider + " " + reason + " (HTTP " + code + ")";
         }
         return isTransient(error)
-                ? "The embedding provider could not be reached"
-                : "The embedding call failed (" + error.getClass().getSimpleName() + ")";
+                ? "The " + provider + " could not be reached"
+                : "The call to the " + provider + " failed (" + error.getClass().getSimpleName() + ")";
     }
 }

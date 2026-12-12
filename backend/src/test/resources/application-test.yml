@@ -14,12 +14,13 @@ app:
     allowed-origins: http://localhost:5173
 
 # No real AI provider in tests: the Gemini wiring is off and support/FakeAiConfiguration supplies a deterministic
-# EmbeddingModel. (Spring AI's Gemini connection has no on/off property, so it is excluded by name.)
+# EmbeddingModel and a scriptable ChatModel. (Spring AI's Gemini connection has no on/off property, so it is excluded by name.)
 spring:
   ai:
     model:
       embedding:
         text: none
+      chat: none
   autoconfigure:
     exclude:
       - org.springframework.ai.model.google.genai.autoconfigure.embedding.GoogleGenAiEmbeddingConnectionAutoConfiguration

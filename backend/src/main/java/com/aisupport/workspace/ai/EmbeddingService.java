@@ -31,6 +31,7 @@ import org.springframework.stereotype.Service;
 public class EmbeddingService {
 
     private static final Logger log = LoggerFactory.getLogger(EmbeddingService.class);
+    private static final String PROVIDER = "embedding provider";
 
     /** Lets tests skip the real waits. */
     @FunctionalInterface
@@ -85,10 +86,10 @@ public class EmbeddingService {
             } catch (RuntimeException e) {
                 if (!AiErrors.isTransient(e) || attempt >= settings.maxAttempts()) {
                     log.warn("Embedding failed after {} attempt(s): {}", attempt, e.toString());
-                    throw new EmbeddingFailedException(AiErrors.describe(e)
+                    throw new EmbeddingFailedException(AiErrors.describe(e, PROVIDER)
                             + (attempt > 1 ? " after " + attempt + " attempts" : ""), e);
                 }
-                log.info("Embedding attempt {} failed ({}); retrying in {}", attempt, AiErrors.describe(e), backoff);
+                log.info("Embedding attempt {} failed ({}); retrying in {}", attempt, AiErrors.describe(e, PROVIDER), backoff);
                 pause(backoff);
                 backoff = min(backoff.multipliedBy(3), settings.maxBackoff());
             }

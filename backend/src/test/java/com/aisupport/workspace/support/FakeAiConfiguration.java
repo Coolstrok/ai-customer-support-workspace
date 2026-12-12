@@ -11,4 +11,9 @@ public class FakeAiConfiguration {
     FakeEmbeddingModel fakeEmbeddingModel() {
         return new FakeEmbeddingModel();
     }
+
+    @Bean
+    FakeChatModel fakeChatModel() {
+        return new FakeChatModel();
+    }
 }
